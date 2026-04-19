@@ -57,6 +57,9 @@ export interface CampaignProperty {
   hasGroupBooking: boolean;
   hasOOO: boolean;
   competitorRate: number;
+  // PMS Factors
+  currentOcc?: number;
+  currentArr?: number;
 }
 
 export interface OtaPerformance {
@@ -85,6 +88,18 @@ export interface Campaign {
   isStacking?: boolean;
   stackingName?: string;
   stackingDiscount?: number;
+  // New Enhanced Logic
+  isStackableWithMember?: boolean;
+  isStackableWithMobile?: boolean;
+  isStackableWithOther?: boolean;
+  pmsTargetOcc?: number;
+  pmsTargetArr?: number;
+  // Market & Strategy
+  targetMarket?: string;
+  platformStrategy?: string;
+  bookingPeriod?: string;
+  stayPeriod?: string;
+  termsConditions?: string;
 }
 
 export interface CampaignLog {
@@ -110,9 +125,39 @@ export interface AnalysisResult {
     isProfitable: boolean;
     revenuePotential: number;
     occupancyUplift: number;
+    targetOcc?: number;
+    targetArr?: number;
   };
   aiAdvice?: string;
   isLoadingAi?: boolean;
+}
+
+export interface OTAPlatformAnalysis {
+  platform: string;
+  url: string;
+  content: string;
+  facilities: string;
+  description: string;
+  visuals: string;
+}
+
+export interface OTAAnalysis {
+  id: string;
+  propertyId: string;
+  propertyName: string;
+  platformAnalyses: OTAPlatformAnalysis[];
+  comparisonSummary: string;
+  strategicIdeas: string;
+  analysisDate: string;
+}
+
+export interface MyProperty {
+  id: string;
+  name: string;
+  price: number;
+  rating: number;
+  url?: string;
+  competitors: Competitor[];
 }
 
 export interface ProductionReport {

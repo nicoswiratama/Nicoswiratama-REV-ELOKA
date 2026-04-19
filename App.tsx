@@ -54,7 +54,18 @@ import {
   Bookmark,
   TrendingDown,
   BarChart3,
-  Award
+  Award,
+  Search,
+  Eye,
+  Camera,
+  ListChecks,
+  Tag,
+  Calculator,
+  CheckSquare,
+  Square,
+  ClipboardList,
+  BookOpen,
+  Clock
 } from 'lucide-react';
 import { 
   LineChart as ReLineChart, 
@@ -73,7 +84,9 @@ import {
   Cell
 } from 'recharts';
 
-import { callGeminiAPI } from './services/geminiService';
+import { callGeminiAPI, callGeminiJSON } from './services/geminiService';
+import { Type } from "@google/genai";
+import ReactMarkdown from 'react-markdown';
 import { 
   ForecastDay, 
   Competitor, 
@@ -85,7 +98,9 @@ import {
   Campaign, 
   AnalysisResult, 
   CampaignLog, 
-  ProductionReport
+  ProductionReport,
+  MyProperty,
+  OTAAnalysis
 } from './types';
 
 // --- DATA PERSISTENCE HELPER ---
@@ -136,9 +151,20 @@ const initialCompetitorData: Competitor[] = [
 ];
 
 const initialEventsData: EventData[] = [
-  { id: 1, name: 'International Tech Conf', date: '2023-10-25', category: 'Bisnis', impact: 'High', attendees: 5000, description: "Konferensi teknologi tahunan terbesar di Asia Tenggara." },
-  { id: 2, name: 'Local Music Festival', date: '2023-10-27', category: 'Konser', impact: 'Medium', attendees: 2000, description: "Festival musik indie lokal." },
-  { id: 3, name: 'City Marathon', date: '2023-10-29', category: 'Olahraga', impact: 'High', attendees: 10000, description: "Lari maraton internasional tahunan." },
+  { id: 1, name: 'International Tech Conf', date: '2026-10-25', category: 'Bisnis', impact: 'High', attendees: 5000, description: "Konferensi teknologi tahunan terbesar di Asia Tenggara." },
+  { id: 2, name: 'Local Music Festival', date: '2026-10-27', category: 'Konser', impact: 'Medium', attendees: 2000, description: "Festival musik indie lokal." },
+  { id: 3, name: 'City Marathon', date: '2026-10-29', category: 'Olahraga', impact: 'High', attendees: 10000, description: "Lari maraton internasional tahunan." },
+];
+
+const initialMyProperties: MyProperty[] = [
+  { 
+    id: 'prop-1', 
+    name: 'Grand Luxury Bali', 
+    price: 1250000, 
+    rating: 4.8, 
+    url: 'https://booking.com/grand-luxury-bali',
+    competitors: initialCompetitorData 
+  }
 ];
 
 const restrictionsData = [
@@ -152,11 +178,44 @@ const initialCampaignProperties: CampaignProperty[] = [
   { id: 'P02', name: 'Villa Bali Sunset', roomTypes: ['1BR Pool'], baseAdr: 2500000, sellingPrice: 2800000, currentOccupancy: 45, nettAdrFloor: 1800000, hasGroupBooking: false, hasOOO: false, competitorRate: 2600000 }
 ];
 
-const pricingRecommendations = [
-  { date: '25 Okt', recommend: 1650000, current: 1500000, status: 'Pending', reason: 'High demand detected due to International Tech Conf. Competitors have increased rates by 15%.' },
-  { date: '26 Okt', recommend: 1580000, current: 1500000, status: 'Pending', reason: 'Occupancy forecast reached 90%. Suggesting rate optimization to maximize RevPAR.' },
-  { date: '27 Okt', recommend: 1250000, current: 1100000, status: 'Applied', reason: 'Local Music Festival impact. Competitive set average at Rp 1.3M.' },
-];
+const getInitialPricingRecommendations = () => {
+  const today = new Date();
+  const formatDate = (date: Date) => {
+    return date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+
+  return [
+    { 
+      date: formatDate(new Date(today.getTime() + 24 * 60 * 60 * 1000)), 
+      recommend: 1650000, 
+      current: 1500000, 
+      marketAvg: 1600000, 
+      confidence: 95, 
+      status: 'Pending', 
+      reason: 'High demand detected due to upcoming events. Competitors have increased rates by 15%.' 
+    },
+    { 
+      date: formatDate(new Date(today.getTime() + 2 * 24 * 60 * 60 * 1000)), 
+      recommend: 1580000, 
+      current: 1500000, 
+      marketAvg: 1550000, 
+      confidence: 88, 
+      status: 'Pending', 
+      reason: 'Occupancy forecast reached 90%. Suggesting rate optimization to maximize RevPAR.' 
+    },
+    { 
+      date: formatDate(new Date(today.getTime() + 3 * 24 * 60 * 60 * 1000)), 
+      recommend: 1250000, 
+      current: 1100000, 
+      marketAvg: 1300000, 
+      confidence: 92, 
+      status: 'Applied', 
+      reason: 'Market trend analysis. Competitive set average at Rp 1.3M.' 
+    },
+  ];
+};
+
+const pricingRecommendations = getInitialPricingRecommendations();
 
 const recentReviews = [
   { id: 1, guest: 'Budi Santoso', source: 'Booking.com', date: '2 jam yang lalu', rating: 5, text: 'Pelayanan sangat luar biasa, staf ramah dan proses check-in sangat cepat. Kamar bersih dan pemandangan lautnya juara!' },
@@ -256,9 +315,38 @@ const CampaignView: React.FC = () => {
         isStacking: false,
         stackingDiscount: 0,
         stackingName: 'Mobile Rate',
+        isStackableWithMember: false,
+        isStackableWithMobile: false,
+        isStackableWithOther: false,
+        pmsTargetOcc: 0,
+        pmsTargetArr: 0,
+        targetMarket: '',
+        platformStrategy: '',
+        bookingPeriod: '',
+        stayPeriod: '',
+        termsConditions: '',
         startDate: '',
         endDate: ''
     });
+
+    // --- INTEGRATION HELPERS ---
+
+    const generateProposalWording = (camp: Campaign) => {
+        const subject = `Pengajuan Partisipasi Campaign: ${camp.name} (${camp.platform})`;
+        const text = `Yth. Owner,
+
+Kami mengajukan campaign "${camp.name}" melalui channel ${camp.platform}.
+Periode: ${camp.period}
+Mekanisme: Diskon Utama ${camp.discountPct}% ${camp.isStacking ? `+ Stacking ${camp.stackingName} ${camp.stackingDiscount}%` : ""}.
+
+Tujuan: Meningkatkan occupancy pada low demand period dan bersaing dengan comp-set.
+Target Revenue: Proyeksi kenaikan revenue 15-20% melalui peningkatan volume room nights.
+
+Mohon persetujuannya untuk eksekusi di sistem agar tidak kehilangan momentum market.
+Terima kasih.`;
+        setProposalSubject(subject);
+        setProposalText(text);
+    };
 
     // --- HANDLERS ---
 
@@ -295,10 +383,13 @@ const CampaignView: React.FC = () => {
                     stackingDiscount: 10
                 };
                 extractedCamp.period = `${extractedCamp.startDate} - ${extractedCamp.endDate}`;
+                
                 setActiveCampaign(extractedCamp);
                 setCampaigns(prev => [...prev, extractedCamp]);
+                generateProposalWording(extractedCamp); // Integrated: Auto-generate wording
+                
                 setOcrStatus('done');
-                alert("AI Scanner: Campaign T&C extracted successfully! Check the Calendar.");
+                alert("AI Scanner: Campaign extracted successfully! Proposal wording has been prepared.");
             }, 2500);
         }
     };
@@ -315,22 +406,49 @@ const CampaignView: React.FC = () => {
                 const actualRevenue = actualRN * 1150000;
                 const actualARR = actualRevenue / actualRN;
 
-                const newReport: ProductionReport = {
-                    campaignName: activeCampaign.name || 'Unknown Campaign',
-                    period: activeCampaign.period || 'N/A',
-                    metrics: {
-                        roomNights: { target: 100, actual: actualRN },
-                        adr: { target: 1250000, actual: actualARR },
-                        revenue: { target: 125000000, actual: actualRevenue }
-                    },
-                    roi: (actualRevenue / 125000000) * 100,
-                    verdict: actualRN > 100 ? 'SUCCESS' : 'WARNING',
-                    aiSummary: "Kampanye ini menunjukkan performa yang sangat kuat dengan kenaikan volume pemesanan (Room Nights) sebesar 24% melebihi target. Meskipun ARR sedikit terdilusi karena promo stacking, total revenue tetap terjaga positif."
-                };
+                try {
+                    const prompt = `Analisis performa produksi campaign "${activeCampaign.name}".
+                    Data Produksi: ${actualRN} Room Nights, ADR Rp ${actualARR.toLocaleString()}, Total Revenue Rp ${actualRevenue.toLocaleString()}.
+                    ROI: ${((actualRevenue / 125000000) * 100).toFixed(1)}%.
+                    Target Market: ${activeCampaign.targetMarket || 'General'}.
+                    OTA Strategy: ${activeCampaign.platformStrategy || 'Not specified'}.
+                    
+                    Tugas: Berikan analisa singkat (2-3 kalimat) apakah campaign ini "Worth to Join Again" di masa depan berdasarkan tren target market dan performa net revenue.`;
+                    
+                    const aiSummaryOutput = await callGeminiAPI(prompt, "You are a Senior Revenue Analyst. Provide a sharp, data-driven assessment.");
 
-                setProductionReports(prev => [newReport, ...prev]);
-                setProdStatus('done');
-                alert("Production Report Analysed: Campaign performance recorded.");
+                    const newReport: ProductionReport = {
+                        campaignName: activeCampaign.name || 'Unknown Campaign',
+                        period: activeCampaign.period || 'N/A',
+                        metrics: {
+                            roomNights: { target: 100, actual: actualRN },
+                            adr: { target: 1250000, actual: actualARR },
+                            revenue: { target: 125000000, actual: actualRevenue }
+                        },
+                        roi: (actualRevenue / 125000000) * 100,
+                        verdict: actualRN > 100 ? 'SUCCESS' : 'WARNING',
+                        aiSummary: aiSummaryOutput
+                    };
+
+                    setProductionReports(prev => [newReport, ...prev]);
+                    setProdStatus('done');
+                } catch (err) {
+                    const newReport: ProductionReport = {
+                        campaignName: activeCampaign.name || 'Unknown Campaign',
+                        period: activeCampaign.period || 'N/A',
+                        metrics: {
+                            roomNights: { target: 100, actual: actualRN },
+                            adr: { target: 1250000, actual: actualARR },
+                            revenue: { target: 125000000, actual: actualRevenue }
+                        },
+                        roi: (actualRevenue / 125000000) * 100,
+                        verdict: actualRN > 100 ? 'SUCCESS' : 'WARNING',
+                        aiSummary: "Kampanye berhasil dianalisa. Performa menunjukkan hasil positif pada volume pemesanan."
+                    };
+                    setProductionReports(prev => [newReport, ...prev]);
+                    setProdStatus('done');
+                }
+                alert("Production Report Analysed: Campaign performance recorded with AI Advice.");
             }, 3000);
         }
     };
@@ -339,13 +457,20 @@ const CampaignView: React.FC = () => {
         if (manualCamp.name && manualCamp.discountPct && manualCamp.startDate && manualCamp.endDate) {
             const newCampaign: Campaign = {
                 ...manualCamp,
-                id: `M${Date.now()}`,
+                id: manualCamp.id || `M${Date.now()}`,
                 status: 'Active',
                 period: `${manualCamp.startDate} - ${manualCamp.endDate}`
             } as Campaign;
 
-            setCampaigns(prev => [...prev, newCampaign]);
+            if (manualCamp.id) {
+                setCampaigns(prev => prev.map(c => c.id === manualCamp.id ? newCampaign : c));
+            } else {
+                setCampaigns(prev => [...prev, newCampaign]);
+            }
+            
             setActiveCampaign(newCampaign);
+            generateProposalWording(newCampaign);
+
             setShowManualModal(false);
             
             setManualCamp({
@@ -355,12 +480,22 @@ const CampaignView: React.FC = () => {
                 isStacking: false,
                 stackingDiscount: 0,
                 stackingName: 'Mobile Rate',
+                isStackableWithMember: false,
+                isStackableWithMobile: false,
+                isStackableWithOther: false,
+                pmsTargetOcc: 0,
+                pmsTargetArr: 0,
+                targetMarket: '',
+                platformStrategy: '',
+                bookingPeriod: '',
+                stayPeriod: '',
+                termsConditions: '',
                 startDate: '',
                 endDate: ''
             });
-            alert("Campaign data saved and synchronized with AI calendar!");
+            alert("Campaign '" + newCampaign.name + "' berhasil disimpan dan disinkronkan!");
         } else {
-            alert("Please fill all mandatory fields (Name, Discount, and Dates).");
+            alert("Mohon lengkapi Nama, Diskon, dan Tanggal Campaign.");
         }
     };
 
@@ -370,39 +505,103 @@ const CampaignView: React.FC = () => {
         
         const processed = campaignProps.map(prop => {
             const sellPrice = prop.sellingPrice || prop.baseAdr;
-            const mainDisc = sellPrice * (1 - (activeCampaign.discountPct / 100));
-            const stackDisc = activeCampaign.isStacking 
-                ? mainDisc * (1 - ((activeCampaign.stackingDiscount || 0) / 100))
-                : mainDisc;
+            
+            // Basic Discount
+            let runningPrice = sellPrice * (1 - (activeCampaign.discountPct / 100));
+            
+            // Stacking Logic (Additive or Multiplicative - usually multiplicative in OTAs)
+            if (activeCampaign.isStacking) {
+                runningPrice = runningPrice * (1 - ((activeCampaign.stackingDiscount || 0) / 100));
+            }
+            
+            // Member/Mobile Stacking (Estimated weights if enabled)
+            if (activeCampaign.isStackableWithMember) runningPrice = runningPrice * 0.90; // Approx 10%
+            if (activeCampaign.isStackableWithMobile) runningPrice = runningPrice * 0.90; // Approx 10%
             
             const totalComm = 0.18 + ((activeCampaign.extraCommissionPct || 0) / 100);
-            const finalNett = stackDisc - (stackDisc * totalComm);
+            const finalNett = runningPrice - (runningPrice * totalComm);
+            
+            // Decision Factors
             const isProfitable = finalNett >= prop.nettAdrFloor;
+            const occFactor = (prop.currentOccupancy + (activeCampaign.pmsTargetOcc || 0)) / 2;
+            const needsVolume = occFactor < 60; // PMS Factor: if forecast occ is low, we need volume
+            
+            let decision = 'TOLAK';
+            let score = 30;
+            
+            if (isProfitable && needsVolume) {
+                decision = 'JOIN';
+                score = 95;
+            } else if (isProfitable && !needsVolume) {
+                decision = 'PERTIMBANGKAN';
+                score = 70;
+            } else if (!isProfitable && needsVolume) {
+                decision = 'PERTIMBANGKAN';
+                score = 55;
+            }
 
             return {
                 propertyId: prop.id,
                 propertyName: prop.name,
-                decision: isProfitable ? 'JOIN' : 'TOLAK',
-                score: isProfitable ? 88 : 35,
-                riskLevel: isProfitable ? 'Low' : 'High',
-                reasons: isProfitable ? ['Nett ADR above target floor', 'Strong market demand forecast'] : ['High dilution after stack discounts', 'Nett ADR drops below floor'],
+                decision,
+                score,
+                riskLevel: score > 80 ? 'Low' : score > 50 ? 'Medium' : 'High',
+                reasons: [
+                    isProfitable ? 'Nett ADR above target floor' : 'Nett ADR drops below floor',
+                    needsVolume ? 'High vacancy - needs booking volume' : 'Moderate occupancy - prioritize rate',
+                    activeCampaign.isStacking ? 'Multiple discounts active (Stacking)' : 'Simple discount structure'
+                ],
                 financials: {
                     baseAdr: sellPrice,
                     finalNettAdr: finalNett,
                     adrDropPct: parseFloat((((sellPrice - finalNett)/sellPrice)*100).toFixed(1)),
                     isProfitable,
                     revenuePotential: finalNett * 20,
-                    occupancyUplift: 15
+                    occupancyUplift: needsVolume ? 25 : 10,
+                    targetOcc: activeCampaign.pmsTargetOcc,
+                    targetArr: activeCampaign.pmsTargetArr
                 }
             };
         });
 
-        const prompt = `Analisis profitabilitas campaign ${activeCampaign.name} (${activeCampaign.discountPct}% off) dengan stacking ${activeCampaign.stackingName} (${activeCampaign.stackingDiscount}%). Berikan saran strategi harga.`;
-        const summary = await callGeminiAPI(prompt, "You are a Senior Hotel Revenue Strategist AI.");
-
-        setResults(processed);
-        setIsProcessing(false);
-        setSubView('analysis');
+        try {
+            const prompt = `Analisis strategis campaign ${activeCampaign.name} (${activeCampaign.discountPct}% off). 
+            Target Market: ${activeCampaign.targetMarket || 'General'}.
+            OTA Strategy: ${activeCampaign.platformStrategy || 'Not specified'}.
+            Booking Period: ${activeCampaign.bookingPeriod || 'N/A'}.
+            Stay Period: ${activeCampaign.stayPeriod || 'N/A'}.
+            Terms & Conditions: ${activeCampaign.termsConditions || 'No specific terms'}.
+            Faktor Stacking: ${activeCampaign.isStackableWithMember ? 'Member' : ''} ${activeCampaign.isStackableWithMobile ? 'Mobile' : ''}.
+            Input PMS Target: Occ ${activeCampaign.pmsTargetOcc}%, ARR Rp ${activeCampaign.pmsTargetArr}.
+            
+            Tugas: Berikan rekomendasi apakah harus join atau tidak dengan format Markdown yang rapi:
+            
+            ### 1. Ringkasan Strategis
+            (Satu paragraf singkat penentu join/tidak. Pertimbangkan T&C seperti "10+1 free night" jika ada).
+            
+            ### 2. Analisa Market Fit
+            (Bagaimana campaign ini cocok dengan target market: **${activeCampaign.targetMarket || 'General'}**)
+            
+            ### 3. Analisa Profitabilitas vs Volume
+            (Pertimbangan net revenue balance setelah diskon dan T&C)
+            
+            ### 4. Action Items
+            * Point strategis 1
+            * Point strategis 2`;
+            
+            const aiAdvice = await callGeminiAPI(prompt, "You are a Chief Revenue Officer with expertise in PMS data integration, OTA target market alignment, campaign stacking logic, and contract T&C analysis.");
+            
+            const resultsWithAi = processed.map(res => ({
+                ...res,
+                aiAdvice: aiAdvice
+            }));
+            setResults(resultsWithAi);
+        } catch (error) {
+            setResults(processed);
+        } finally {
+            setIsProcessing(false);
+            setSubView('analysis');
+        }
     };
 
     const saveProperty = () => {
@@ -428,30 +627,8 @@ const CampaignView: React.FC = () => {
             setEditingPropId(null);
             setNewProp({});
         } else {
-            alert("Please fill name, sell price and floor.");
+            alert("Mohon lengkapi nama properti, harga jual, dan batas harga nett.");
         }
-    };
-
-    const generateProposal = () => {
-        if(!activeCampaign) {
-            alert("Pilih atau input campaign terlebih dahulu.");
-            return;
-        }
-        const subject = `Pengajuan Partisipasi Campaign: ${activeCampaign.name} (${activeCampaign.platform})`;
-        const text = `Yth. Owner,
-
-Kami mengajukan campaign "${activeCampaign.name}" melalui channel ${activeCampaign.platform}.
-Periode: ${activeCampaign.period}
-Mekanisme: Diskon Utama ${activeCampaign.discountPct}% ${activeCampaign.isStacking ? `+ Stacking ${activeCampaign.stackingName} ${activeCampaign.stackingDiscount}%` : ""}.
-
-Tujuan: Meningkatkan occupancy pada low demand period dan bersaing dengan comp-set.
-Target Revenue: Proyeksi kenaikan revenue 15-20% melalui peningkatan volume room nights.
-
-Mohon persetujuannya untuk eksekusi di sistem.
-Terima kasih.`;
-        setProposalSubject(subject);
-        setProposalText(text);
-        setSubView('proposal');
     };
 
     const optimizeProposal = async () => {
@@ -520,15 +697,50 @@ Terima kasih.`;
                                         </div>
                                     </div>
                                     <div className="text-xs text-slate-500 space-y-1 mt-3">
-                                        <div className="flex justify-between"><span>Public Price:</span> <span className="font-black text-slate-800">Rp {p.sellingPrice.toLocaleString()}</span></div>
-                                        <div className="flex justify-between"><span>ADR Floor:</span> <span className="font-black text-rose-500">Rp {p.nettAdrFloor.toLocaleString()}</span></div>
+                                        <div className="flex justify-between"><span>Public Price:</span> <span className="font-black text-slate-800">Rp {(p.sellingPrice || 0).toLocaleString()}</span></div>
+                                        <div className="flex justify-between"><span>PMS Today ARR:</span> <span className="font-black text-indigo-500">Rp {(p.currentArr || 0).toLocaleString()}</span></div>
+                                        <div className="flex justify-between"><span>ADR Floor:</span> <span className="font-black text-rose-500">Rp {(p.nettAdrFloor || 0).toLocaleString()}</span></div>
                                         <div className="pt-2 border-t border-slate-50 mt-2 flex justify-between">
-                                            <span className="text-[10px] uppercase font-bold tracking-tighter">Current Occ:</span>
+                                            <span className="text-[10px] uppercase font-bold tracking-tighter">PMS Occ:</span>
                                             <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${p.currentOccupancy > 75 ? 'bg-emerald-100 text-emerald-700' : 'bg-orange-100 text-orange-700'}`}>{p.currentOccupancy}%</span>
                                         </div>
                                     </div>
                                 </div>
                             ))}
+                        </div>
+                        <div className="bg-slate-900 p-8 rounded-[40px] text-white space-y-6">
+                            <div className="flex justify-between items-center">
+                                <h3 className="font-black flex items-center gap-2 text-lg"><Activity size={20} className="text-pink-400"/> Campaign Database</h3>
+                                <div className="text-[10px] font-black uppercase text-slate-400 tracking-widest">{campaigns.length} Active</div>
+                            </div>
+                            <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
+                                {campaigns.map(camp => (
+                                    <div key={camp.id} className="p-4 bg-white/5 border border-white/10 rounded-2xl hover:bg-white/10 transition-all group">
+                                        <div className="flex justify-between items-start">
+                                            <div>
+                                                <h4 className="font-black text-sm">{camp.name}</h4>
+                                                <p className="text-[10px] font-bold text-slate-400 uppercase">
+                                                    {camp.platform} &bull; {camp.discountPct}% Disc &bull; <span className="text-indigo-400">{camp.targetMarket || 'All Market'}</span>
+                                                </p>
+                                            </div>
+                                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                <button onClick={() => {setManualCamp(camp); setShowManualModal(true)}} className="p-1 text-slate-400 hover:text-white"><Edit size={12}/></button>
+                                                <button onClick={() => setCampaigns(campaigns.filter(c => c.id !== camp.id))} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={12}/></button>
+                                            </div>
+                                        </div>
+                                        <div className="mt-2 flex items-center justify-between">
+                                            <span className="text-[8px] font-black bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded uppercase">{camp.status}</span>
+                                            <span className="text-[9px] font-bold text-slate-500">{camp.startDate} - {camp.endDate}</span>
+                                        </div>
+                                    </div>
+                                ))}
+                                {campaigns.length === 0 && (
+                                    <div className="py-10 text-center opacity-20 flex flex-col items-center">
+                                        <History size={32}/>
+                                        <p className="text-[10px] font-black uppercase tracking-widest mt-2">No campaigns stored</p>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
 
@@ -560,7 +772,7 @@ Terima kasih.`;
                             <div className="flex gap-4 items-center justify-between mt-10 pt-8 border-t border-slate-50">
                                 <div className="flex gap-2">
                                     <button onClick={() => setShowManualModal(true)} className="px-6 py-4 bg-white border-2 border-indigo-100 text-indigo-700 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:bg-indigo-50 transition-all flex items-center gap-2"><Plus size={16}/> Manual Input</button>
-                                    <button onClick={generateProposal} className="px-6 py-4 bg-white border-2 border-pink-100 text-pink-700 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:bg-pink-50 transition-all flex items-center gap-2"><FileCheck size={16}/> Proposal Owner</button>
+                                    <button onClick={() => setSubView('proposal')} className="px-6 py-4 bg-white border-2 border-pink-100 text-pink-700 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:bg-pink-50 transition-all flex items-center gap-2"><FileCheck size={16}/> Proposal Owner</button>
                                 </div>
                                 <button onClick={runAnalysis} disabled={isProcessing || !activeCampaign} className="px-10 py-4 bg-slate-900 text-white rounded-2xl font-black text-[11px] uppercase tracking-widest flex items-center gap-3 shadow-xl hover:shadow-indigo-500/20 transition-all disabled:opacity-50">
                                     {isProcessing ? <Loader className="animate-spin" size={18}/> : <Zap size={18}/>}
@@ -611,12 +823,24 @@ Terima kasih.`;
                                     <div className="grid grid-cols-2 gap-4 mb-6">
                                         <div className="bg-white/60 p-4 rounded-2xl border border-slate-100">
                                             <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Estimated Nett ADR</p>
-                                            <p className="text-sm font-black text-slate-800">Rp {res.financials.finalNettAdr.toLocaleString()}</p>
+                                            <p className="text-sm font-black text-slate-800">Rp {(res.financials.finalNettAdr || 0).toLocaleString()}</p>
                                         </div>
                                         <div className="bg-white/60 p-4 rounded-2xl border border-slate-100">
                                             <p className="text-[8px] font-black text-slate-400 uppercase mb-1">ADR Dilution</p>
                                             <p className={`text-sm font-black ${res.financials.adrDropPct > 20 ? 'text-rose-500' : 'text-slate-800'}`}>{res.financials.adrDropPct}%</p>
                                         </div>
+                                        {res.financials.targetOcc && (
+                                            <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 col-span-2 flex justify-between items-center text-white">
+                                                <div>
+                                                    <p className="text-[7px] font-black text-slate-500 uppercase">PMS Targets</p>
+                                                    <p className="text-[9px] font-bold">Join if Occ {"<"} {res.financials.targetOcc}%</p>
+                                                </div>
+                                                <div className="text-right">
+                                                    <p className="text-xs font-black">Rp {res.financials.targetArr?.toLocaleString()}</p>
+                                                    <p className="text-[7px] font-black text-slate-500 uppercase">Target ARR</p>
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
 
                                     <div className="space-y-2">
@@ -627,6 +851,15 @@ Terima kasih.`;
                                             </div>
                                         ))}
                                     </div>
+
+                                    {res.aiAdvice && (
+                                        <div className="mt-6 pt-6 border-t border-slate-100">
+                                            <p className="text-[10px] font-black text-indigo-400 uppercase mb-2 flex items-center gap-1"><Sparkles size={10}/> AI Strategy Advice</p>
+                                            <div className="text-xs text-slate-600 leading-relaxed prose prose-slate prose-sm max-w-none">
+                                                <ReactMarkdown>{res.aiAdvice}</ReactMarkdown>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -634,115 +867,189 @@ Terima kasih.`;
                 </div>
             )}
 
-            {/* --- VIEW: PRODUCTION REPORT (NEW MODULE) --- */}
-            {subView === 'report' && (
-                <div className="space-y-8 animate-fade-in-up">
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                        {/* Upload Panel */}
-                        <div className="lg:col-span-1 space-y-6">
-                            <div className="bg-white rounded-[40px] p-8 border border-slate-100 shadow-xl relative overflow-hidden group">
-                                <div className="absolute -top-10 -right-10 opacity-5 group-hover:rotate-12 transition-transform duration-700"><Award size={150}/></div>
-                                <h3 className="text-xl font-black text-slate-800 mb-6 flex items-center gap-2"><Plus size={20} className="text-indigo-600"/> Upload Production</h3>
-                                <p className="text-slate-400 text-xs font-bold leading-relaxed mb-8">Unggah laporan hasil kampanye (Excel, PDF, atau Screenshot) untuk melihat performa nyata, kenaikan produksi, dan realized ARR.</p>
-                                
-                                <div 
-                                    onClick={() => prodInputRef.current?.click()}
-                                    className="cursor-pointer bg-slate-50 border-2 border-dashed border-slate-200 rounded-[32px] p-10 flex flex-col items-center justify-center text-center hover:border-indigo-500 hover:bg-indigo-50 transition-all group"
-                                >
-                                    <input type="file" ref={prodInputRef} hidden accept=".xlsx,.xls,.pdf,image/*" onChange={handleProductionUpload}/>
-                                    {prodStatus === 'loading' ? (
-                                        <Loader className="animate-spin text-indigo-600 mb-2"/>
-                                    ) : (
-                                        <>
-                                            <div className="w-16 h-16 bg-white text-indigo-600 rounded-3xl flex items-center justify-center mb-4 shadow-sm group-hover:scale-110 transition-transform">
-                                                <UploadCloud size={32}/>
-                                            </div>
-                                            <h4 className="font-black text-slate-800 uppercase text-[10px] tracking-widest">Pilih Laporan OTA</h4>
-                                            <p className="text-[8px] text-slate-400 mt-2 font-bold uppercase">XLSX, PDF, or PNG</p>
-                                        </>
-                                    )}
-                                </div>
+            {/* --- VIEW: PROPOSAL --- */}
+            {subView === 'proposal' && (
+                <div className="max-w-5xl mx-auto animate-fade-in flex flex-col lg:flex-row gap-8">
+                    <div className="flex-1 bg-white rounded-[40px] p-10 shadow-2xl border border-slate-100 relative">
+                        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+                            <div>
+                                <h3 className="text-3xl font-black text-slate-800">Draft Pengajuan Owner</h3>
+                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">Sistem telah menyiapkan wording berbasis campaign terakhir</p>
                             </div>
-
-                            {/* Selection Check */}
-                            <div className="bg-indigo-600 rounded-[40px] p-8 text-white shadow-2xl shadow-indigo-200 relative overflow-hidden">
-                                <div className="absolute top-0 right-0 p-4 opacity-20"><ShieldAlert size={60}/></div>
-                                <h4 className="font-black text-sm uppercase tracking-widest mb-2">Penting</h4>
-                                <p className="text-xs font-medium opacity-80 leading-relaxed">Pilih campaign yang aktif sebelum mengunggah laporan agar AI dapat membandingkan data aktual dengan target awal.</p>
+                            <div className="flex gap-2">
+                                <button onClick={() => setShowHistory(!showHistory)} className="p-3 bg-slate-50 text-slate-600 rounded-2xl hover:bg-slate-100 transition-all relative">
+                                    <History size={20}/>
+                                    {proposalHistory.length > 0 && <div className="absolute -top-1 -right-1 w-4 h-4 bg-pink-500 text-white text-[8px] font-black rounded-full flex items-center justify-center">{proposalHistory.length}</div>}
+                                </button>
+                                <button onClick={optimizeProposal} disabled={isOptimizing} className="bg-indigo-600 text-white px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center gap-2 shadow-lg hover:bg-indigo-700 transition-all disabled:opacity-50">
+                                    {isOptimizing ? <Loader className="animate-spin" size={16}/> : <Sparkles size={16}/>} Optimize with AI
+                                </button>
                             </div>
                         </div>
 
-                        {/* Analysis Panel */}
-                        <div className="lg:col-span-2 space-y-8">
-                            {productionReports.length === 0 ? (
-                                <div className="bg-white h-[500px] rounded-[48px] border border-slate-100 flex flex-col items-center justify-center text-center p-12">
-                                    <div className="w-20 h-20 bg-slate-50 text-slate-200 rounded-full flex items-center justify-center mb-6">
-                                        <BarChart3 size={40}/>
+                        <div className="space-y-4">
+                            <div>
+                                <label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Subject Proposal</label>
+                                <input 
+                                    type="text" 
+                                    value={proposalSubject}
+                                    onChange={(e) => setProposalSubject(e.target.value)}
+                                    placeholder="Input campaign terlebih dahulu untuk generate subject..."
+                                    className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl text-slate-800 font-bold focus:border-indigo-500 outline-none transition-all"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Konten Proposal</label>
+                                <textarea 
+                                    value={proposalText} 
+                                    onChange={(e) => setProposalText(e.target.value)}
+                                    className="w-full h-96 p-8 bg-slate-50 border-2 border-slate-100 rounded-[32px] text-slate-700 font-medium leading-relaxed focus:border-indigo-500 focus:bg-white transition-all outline-none"
+                                    placeholder="Konten akan otomatis muncul setelah campaign baru disimpan..."
+                                />
+                            </div>
+                        </div>
+
+                        <div className="flex gap-4 mt-10 pt-8 border-t border-slate-50">
+                            <button onClick={saveProposalToHistory} className="px-6 py-5 bg-indigo-50 text-indigo-700 rounded-[24px] font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-indigo-100 transition-all"><Bookmark size={18}/> Simpan Ke History</button>
+                            <button onClick={() => {navigator.clipboard.writeText(`Subject: ${proposalSubject}\n\n${proposalText}`); alert("Tersalin!")}} className="flex-1 py-5 bg-slate-900 text-white rounded-[24px] font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-slate-800 transition-all"><Copy size={18}/> Copy Subject & Body</button>
+                            <button onClick={() => setSubView('input')} className="py-5 px-8 bg-slate-100 text-slate-500 rounded-[24px] font-black text-xs uppercase tracking-widest hover:bg-slate-200 transition-all">Back</button>
+                        </div>
+                    </div>
+
+                    {showHistory && (
+                        <div className="w-full lg:w-80 bg-white rounded-[40px] p-8 shadow-2xl border border-slate-100 animate-fade-in flex flex-col">
+                            <h4 className="text-xl font-black text-slate-800 mb-6 flex items-center gap-2"><History size={20} className="text-indigo-600"/> History</h4>
+                            <div className="space-y-4 overflow-y-auto max-h-[600px] pr-2 custom-scrollbar">
+                                {proposalHistory.length === 0 ? (
+                                    <div className="text-center py-20 text-slate-300">
+                                        <History size={48} className="mx-auto mb-3 opacity-20"/>
+                                        <p className="text-[10px] font-black uppercase">Belum ada history</p>
                                     </div>
-                                    <h3 className="text-2xl font-black text-slate-800 mb-2">Belum ada Laporan Produksi</h3>
-                                    <p className="text-slate-400 text-sm font-medium max-w-sm">Gunakan panel di sebelah kiri untuk mengunggah hasil kampanye pertama Anda.</p>
+                                ) : (
+                                    proposalHistory.map((item) => (
+                                        <div key={item.id} onClick={() => {setProposalSubject(item.subject); setProposalText(item.text); setShowHistory(false);}} className="p-4 bg-slate-50 rounded-2xl border border-slate-100 hover:border-indigo-200 cursor-pointer transition-all">
+                                            <h5 className="text-xs font-black text-slate-800 line-clamp-2">{item.subject}</h5>
+                                            <p className="text-[9px] text-slate-400 font-bold uppercase mt-2">{item.date}</p>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* --- VIEW: PRODUCTION REPORT --- */}
+            {subView === 'report' && (
+                <div className="space-y-8 animate-fade-in-up">
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                        <div className="lg:col-span-1 space-y-6">
+                            <div className="bg-white rounded-[40px] p-8 border border-slate-100 shadow-xl relative overflow-hidden group">
+                                <h3 className="text-xl font-black text-slate-800 mb-6 flex items-center gap-2"><Plus size={20} className="text-indigo-600"/> Upload Production</h3>
+                                <div className="mb-4 bg-amber-50 rounded-2xl p-4 border border-amber-100">
+                                    <p className="text-[9px] font-black text-amber-700 uppercase mb-2 flex items-center gap-1"><Info size={10}/> Data Required (MM Report):</p>
+                                    <ul className="text-[9px] font-bold text-amber-600 space-y-1">
+                                        <li>• Actual Room Nights & ADR</li>
+                                        <li>• Market Share Index (optional)</li>
+                                        <li>• Source Market Breakdown</li>
+                                        <li>• Net ROI after commission & tax</li>
+                                    </ul>
+                                </div>
+                                <div onClick={() => prodInputRef.current?.click()} className="cursor-pointer bg-slate-50 border-2 border-dashed border-slate-200 rounded-[32px] p-10 flex flex-col items-center justify-center text-center hover:border-indigo-500 transition-all">
+                                    <input type="file" ref={prodInputRef} hidden accept=".xlsx,.xls,.pdf,image/*" onChange={handleProductionUpload}/>
+                                    <div className="w-16 h-16 bg-white text-indigo-600 rounded-3xl flex items-center justify-center mb-4 shadow-sm"><UploadCloud size={32}/></div>
+                                    <h4 className="font-black text-slate-800 uppercase text-[10px] tracking-widest">Pilih Laporan Hasil</h4>
+                                    <p className="text-[8px] text-slate-400 font-bold mt-2 italic">Support: PDF, Excel, Screenshots</p>
+                                </div>
+                            </div>
+
+                            <div className="bg-white rounded-[40px] p-8 border border-slate-100 shadow-xl space-y-4">
+                                <h3 className="text-xl font-black text-slate-800 mb-2 flex items-center gap-2 font-black tracking-tight"><ClipboardList size={20} className="text-indigo-600"/> Manual Output Result</h3>
+                                <div className="space-y-6">
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="text-[8px] font-black text-slate-400 uppercase mb-1 block tracking-widest">Actual Room Nights</label>
+                                            <input type="number" id="manual_rn" className="w-full bg-slate-50 border-none rounded-2xl px-4 py-3 text-sm font-black outline-none focus:ring-2 focus:ring-indigo-500"/>
+                                        </div>
+                                        <div>
+                                            <label className="text-[8px] font-black text-slate-400 uppercase mb-1 block tracking-widest">Actual Revenue (Rp)</label>
+                                            <input type="number" id="manual_rev" className="w-full bg-slate-50 border-none rounded-2xl px-4 py-3 text-sm font-black outline-none focus:ring-2 focus:ring-indigo-500"/>
+                                        </div>
+                                    </div>
+                                    <button 
+                                        onClick={async () => {
+                                            if(!activeCampaign) return alert("Pilih campaign dulu");
+                                            const rn = Number((document.getElementById('manual_rn') as HTMLInputElement).value);
+                                            const rev = Number((document.getElementById('manual_rev') as HTMLInputElement).value);
+                                            if(!rn || !rev) return alert("Isi RN dan Revenue");
+                                            
+                                            setProdStatus('loading');
+                                            const arr = rev / rn;
+                                            
+                                            try {
+                                                const prompt = `Analisis performa produksi campaign "${activeCampaign.name}".
+                                                Data Produksi (Manual): ${rn} Room Nights, Total Revenue Rp ${rev.toLocaleString()}.
+                                                Target Market: ${activeCampaign.targetMarket || 'General'}.
+                                                OTA Strategy: ${activeCampaign.platformStrategy || 'Not specified'}.
+                                                
+                                                Tugas: Berikan analisa singkat apakah campaign ini "Worth to Join Again" di masa depan.`;
+                                                
+                                                const aiSummaryOutput = await callGeminiAPI(prompt, "You are a Senior Revenue Analyst.");
+
+                                                const newReport: ProductionReport = {
+                                                    campaignName: activeCampaign.name,
+                                                    period: activeCampaign.period || 'N/A',
+                                                    metrics: {
+                                                        roomNights: { target: 100, actual: rn },
+                                                        adr: { target: 1250000, actual: arr },
+                                                        revenue: { target: 125000000, actual: rev }
+                                                    },
+                                                    roi: (rev / 125000000) * 100,
+                                                    verdict: rn > 100 ? 'SUCCESS' : 'WARNING',
+                                                    aiSummary: aiSummaryOutput
+                                                };
+                                                setProductionReports(prev => [newReport, ...prev]);
+                                                setProdStatus('done');
+                                                alert("Manual Report Saved!");
+                                            } catch (err) {
+                                                setProdStatus('done');
+                                                alert("AI Error, saved without AI Summary");
+                                            }
+                                        }}
+                                        className="w-full py-4 bg-slate-900 text-white rounded-[24px] font-black text-[10px] uppercase tracking-widest hover:bg-slate-800 transition-all flex items-center justify-center gap-2 shadow-xl"
+                                    >
+                                        <Sparkles size={16}/> Analyze Manual Results
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="lg:col-span-2">
+                            {productionReports.length === 0 ? (
+                                <div className="bg-white h-[400px] rounded-[48px] border border-slate-100 flex flex-col items-center justify-center">
+                                    <BarChart3 size={48} className="text-slate-200 mb-4"/>
+                                    <p className="text-slate-400 font-black uppercase text-xs tracking-widest">Belum ada laporan produksi</p>
                                 </div>
                             ) : (
-                                <div className="space-y-6 overflow-y-auto max-h-[800px] pr-2 custom-scrollbar">
+                                <div className="space-y-6">
                                     {productionReports.map((report, idx) => (
                                         <div key={idx} className="bg-white rounded-[40px] p-8 border border-slate-100 shadow-xl border-l-8 border-l-indigo-600">
-                                            <div className="flex justify-between items-start mb-8">
+                                            <div className="flex justify-between items-start mb-6">
                                                 <div>
-                                                    <div className="flex items-center gap-2 mb-1">
-                                                        <Badge type={report.verdict === 'SUCCESS' ? 'low' : 'medium'} text={report.verdict} />
-                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{report.period}</span>
-                                                    </div>
-                                                    <h3 className="text-2xl font-black text-slate-800">{report.campaignName}</h3>
+                                                    <Badge type={report.verdict === 'SUCCESS' ? 'low' : 'medium'} text={report.verdict} />
+                                                    <h3 className="text-2xl font-black text-slate-800 mt-2">{report.campaignName}</h3>
                                                 </div>
-                                                <div className="text-right">
-                                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Overall ROI</p>
-                                                    <p className="text-3xl font-black text-indigo-600">{report.roi.toFixed(1)}%</p>
-                                                </div>
+                                                <div className="text-right"><p className="text-[10px] font-black text-slate-400">ROI</p><p className="text-3xl font-black text-indigo-600">{report.roi.toFixed(1)}%</p></div>
                                             </div>
-
-                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                                                <div className="bg-slate-50 p-5 rounded-3xl">
-                                                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Room Nights</p>
-                                                    <div className="flex justify-between items-end">
-                                                        <div>
-                                                            <p className="text-xl font-black text-slate-800">{report.metrics.roomNights.actual}</p>
-                                                            <p className="text-[9px] font-bold text-slate-400">Target: {report.metrics.roomNights.target}</p>
-                                                        </div>
-                                                        <div className="flex items-center gap-1 text-emerald-500 font-black text-xs">
-                                                            <ArrowUp size={12}/> {((report.metrics.roomNights.actual - report.metrics.roomNights.target)/report.metrics.roomNights.target * 100).toFixed(0)}%
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <div className="bg-slate-50 p-5 rounded-3xl">
-                                                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Realized ARR</p>
-                                                    <div className="flex justify-between items-end">
-                                                        <div>
-                                                            <p className="text-lg font-black text-slate-800">Rp {report.metrics.adr.actual.toLocaleString(undefined, {maximumFractionDigits:0})}</p>
-                                                            <p className="text-[9px] font-bold text-slate-400">Target: Rp {report.metrics.adr.target.toLocaleString(undefined, {maximumFractionDigits:0})}</p>
-                                                        </div>
-                                                        <div className="flex items-center gap-1 text-rose-500 font-black text-xs">
-                                                            <ArrowDown size={12}/> {Math.abs(((report.metrics.adr.actual - report.metrics.adr.target)/report.metrics.adr.target * 100)).toFixed(0)}%
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <div className="bg-slate-50 p-5 rounded-3xl">
-                                                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Total Revenue</p>
-                                                    <div className="flex justify-between items-end">
-                                                        <div>
-                                                            <p className="text-lg font-black text-slate-800">Rp {(report.metrics.revenue.actual/1000000).toFixed(1)}M</p>
-                                                            <p className="text-[9px] font-bold text-slate-400">Target: Rp {(report.metrics.revenue.target/1000000).toFixed(1)}M</p>
-                                                        </div>
-                                                        <div className="flex items-center gap-1 text-emerald-500 font-black text-xs">
-                                                            <ArrowUp size={12}/> {((report.metrics.revenue.actual - report.metrics.revenue.target)/report.metrics.revenue.target * 100).toFixed(0)}%
-                                                        </div>
-                                                    </div>
-                                                </div>
+                                            <div className="grid grid-cols-3 gap-4 p-4 bg-slate-50 rounded-3xl">
+                                                <div><p className="text-[8px] font-black text-slate-400 uppercase">Room Nights</p><p className="font-black">{report.metrics.roomNights.actual}</p></div>
+                                                <div><p className="text-[8px] font-black text-slate-400 uppercase">ARR</p><p className="font-black">Rp {(report.metrics.adr.actual || 0).toLocaleString()}</p></div>
+                                                <div><p className="text-[8px] font-black text-slate-400 uppercase">Total Rev</p><p className="font-black">Rp {(report.metrics.revenue.actual/1000000).toFixed(1)}M</p></div>
                                             </div>
-
-                                            <div className="p-6 bg-indigo-50/50 rounded-[32px] border border-indigo-100 relative group overflow-hidden">
-                                                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:scale-125 transition-transform"><Sparkles size={40}/></div>
-                                                <h4 className="text-[10px] font-black text-indigo-400 uppercase tracking-widest mb-2">AI Performance Summary</h4>
-                                                <p className="text-xs font-bold text-slate-700 leading-relaxed italic">"{report.aiSummary}"</p>
+                                            <div className="mt-6 bg-indigo-50/50 p-6 rounded-[32px] border border-indigo-100">
+                                                <p className="text-[10px] font-black text-indigo-400 uppercase mb-3 flex items-center gap-1"><Sparkles size={10}/> AI Performance Review</p>
+                                                <div className="text-xs font-bold text-slate-600 leading-relaxed prose prose-slate prose-sm max-w-none italic">
+                                                    <ReactMarkdown>{report.aiSummary}</ReactMarkdown>
+                                                </div>
                                             </div>
                                         </div>
                                     ))}
@@ -811,6 +1118,7 @@ Terima kasih.`;
                                 <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Public Sell Rate</label><input type="number" value={newProp.sellingPrice || ""} onChange={(e)=>setNewProp({...newProp, sellingPrice: parseInt(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Rp"/></div>
                                 <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Forecast Occ %</label><input type="number" value={newProp.currentOccupancy || ""} onChange={(e)=>setNewProp({...newProp, currentOccupancy: parseInt(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="%"/></div>
                             </div>
+                            <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Today's ARR (Rp)</label><input type="number" value={newProp.currentArr || ""} onChange={(e)=>setNewProp({...newProp, currentArr: parseInt(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Input ARR dari PMS"/></div>
                             <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Nett ADR Floor (Minimum)</label><input type="number" value={newProp.nettAdrFloor || ""} onChange={(e)=>setNewProp({...newProp, nettAdrFloor: parseInt(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Limit harga terendah"/></div>
                         </div>
                         <div className="flex gap-4 mt-12">
@@ -835,62 +1143,124 @@ Terima kasih.`;
                             <div className="space-y-6">
                                 <div>
                                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">OTA Platform</label>
-                                    <select value={manualCamp.platform} onChange={(e)=>setManualCamp({...manualCamp, platform: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 transition-all outline-none">
-                                        <option>Agoda</option><option>Booking.com</option><option>Traveloka</option><option>Expedia</option><option>Direct Web</option>
+                                    <select value={manualCamp.platform} onChange={(e)=>setManualCamp({...manualCamp, platform: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none">
+                                        <option>Agoda</option><option>Booking.com</option><option>Traveloka</option><option>Expedia</option><option>Tiket.com</option><option>Trip.com</option><option>Direct Web</option>
                                     </select>
                                 </div>
                                 <div>
                                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Campaign Name</label>
-                                    <input type="text" placeholder="Ex: EPIC Sale 2025" value={manualCamp.name || ''} onChange={(e)=>setManualCamp({...manualCamp, name: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 transition-all outline-none placeholder:text-slate-300"/>
+                                    <input type="text" placeholder="Ex: EPIC Sale 2025" value={manualCamp.name || ''} onChange={(e)=>setManualCamp({...manualCamp, name: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none"/>
                                 </div>
                                 <div className="grid grid-cols-2 gap-4">
                                     <div className="bg-indigo-50/30 p-4 rounded-[28px] border border-indigo-50">
-                                        <label className="text-[9px] font-black text-indigo-400 uppercase tracking-widest mb-2 block text-center">Disc (%)</label>
-                                        <input type="number" value={manualCamp.discountPct || 0} onChange={(e)=>setManualCamp({...manualCamp, discountPct: parseInt(e.target.value)})} className="w-full bg-transparent font-black text-slate-800 text-2xl text-center border-none focus:ring-0"/>
+                                        <label className="text-[9px] font-black text-indigo-400 uppercase mb-2 block text-center">Base Disc (%)</label>
+                                        <input type="number" value={manualCamp.discountPct || 0} onChange={(e)=>setManualCamp({...manualCamp, discountPct: parseInt(e.target.value)})} className="w-full bg-transparent font-black text-slate-800 text-2xl text-center border-none focus:ring-0 outline-none"/>
                                     </div>
                                     <div className="bg-purple-50/30 p-4 rounded-[28px] border border-purple-50">
-                                        <label className="text-[9px] font-black text-purple-400 uppercase tracking-widest mb-2 block text-center">OTA Comm (%)</label>
-                                        <input type="number" value={manualCamp.extraCommissionPct || 0} onChange={(e)=>setManualCamp({...manualCamp, extraCommissionPct: parseInt(e.target.value)})} className="w-full bg-transparent font-black text-slate-800 text-2xl text-center border-none focus:ring-0"/>
+                                        <label className="text-[9px] font-black text-purple-400 uppercase mb-2 block text-center">Comm Gap (%)</label>
+                                        <input type="number" value={manualCamp.extraCommissionPct || 0} onChange={(e)=>setManualCamp({...manualCamp, extraCommissionPct: parseInt(e.target.value)})} className="w-full bg-transparent font-black text-slate-800 text-2xl text-center border-none focus:ring-0 outline-none"/>
+                                    </div>
+                                </div>
+                                <div className="p-6 bg-slate-900 rounded-[32px] text-white">
+                                    <h5 className="text-[10px] font-black uppercase tracking-widest mb-4 flex items-center gap-2"><Activity size={12}/> PMS Report Input (Target)</h5>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="text-[8px] font-black text-slate-400 uppercase mb-1 block">Target Occ (%)</label>
+                                            <input type="number" value={manualCamp.pmsTargetOcc || 0} onChange={(e)=>setManualCamp({...manualCamp, pmsTargetOcc: parseInt(e.target.value)})} className="w-full bg-white/10 border-none rounded-xl p-3 text-sm font-black outline-none focus:bg-white/20"/>
+                                        </div>
+                                        <div>
+                                            <label className="text-[8px] font-black text-slate-400 uppercase mb-1 block">Target ARR (Rp)</label>
+                                            <input type="number" value={manualCamp.pmsTargetArr || 0} onChange={(e)=>setManualCamp({...manualCamp, pmsTargetArr: parseInt(e.target.value)})} className="w-full bg-white/10 border-none rounded-xl p-3 text-sm font-black outline-none focus:bg-white/20"/>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Booking Period (Ex: 1-15 Oct)</label>
+                                        <input type="text" placeholder="Ex: 1-30 Nov 2025" value={manualCamp.bookingPeriod || ''} onChange={(e)=>setManualCamp({...manualCamp, bookingPeriod: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none"/>
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Stay Period (Ex: Dec 2025)</label>
+                                        <input type="text" placeholder="Ex: 1 Dec - 31 Jan 2026" value={manualCamp.stayPeriod || ''} onChange={(e)=>setManualCamp({...manualCamp, stayPeriod: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none"/>
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Target Market (EX: China, Domestic, Solo)</label>
+                                        <div className="relative">
+                                            <Target size={14} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"/>
+                                            <input type="text" placeholder="Ex: Family - China Tier 1" value={manualCamp.targetMarket || ''} onChange={(e)=>setManualCamp({...manualCamp, targetMarket: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 pl-12 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none"/>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">OTA Strategy & Support (IG, Banner, Airport)</label>
+                                        <div className="relative">
+                                            <Globe size={14} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"/>
+                                            <input type="text" placeholder="Ex: IG Ads, Offline Banner at Airport" value={manualCamp.platformStrategy || ''} onChange={(e)=>setManualCamp({...manualCamp, platformStrategy: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 pl-12 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none"/>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
                             <div className="space-y-6">
-                                <div className="grid grid-cols-1 gap-4">
-                                    <div className="relative group">
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
                                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Start Date</label>
-                                        <div className="relative">
-                                            <input type="date" value={manualCamp.startDate} onChange={(e)=>setManualCamp({...manualCamp, startDate: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 focus:bg-white transition-all appearance-none outline-none cursor-pointer"/>
-                                            <Calendar className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-300 pointer-events-none" size={18} />
-                                        </div>
+                                        <input type="date" value={manualCamp.startDate} onChange={(e)=>setManualCamp({...manualCamp, startDate: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none cursor-pointer"/>
                                     </div>
-                                    <div className="relative group">
+                                    <div>
                                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">End Date</label>
-                                        <div className="relative">
-                                            <input type="date" value={manualCamp.endDate} onChange={(e)=>setManualCamp({...manualCamp, endDate: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 focus:bg-white transition-all appearance-none outline-none cursor-pointer"/>
-                                            <Calendar className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-300 pointer-events-none" size={18} />
-                                        </div>
+                                        <input type="date" value={manualCamp.endDate} onChange={(e)=>setManualCamp({...manualCamp, endDate: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none cursor-pointer"/>
                                     </div>
                                 </div>
-                                <div className="bg-orange-50/50 p-6 rounded-[36px] border border-orange-100 shadow-sm">
-                                    <div className="flex items-center gap-3 mb-4">
-                                        <input type="checkbox" id="stackToggle" checked={manualCamp.isStacking} onChange={(e)=>setManualCamp({...manualCamp, isStacking: e.target.checked})} className="w-6 h-6 rounded-lg accent-orange-600 border-none shadow-sm"/>
-                                        <label htmlFor="stackToggle" className="text-[11px] font-black text-orange-700 uppercase tracking-widest cursor-pointer">Promo Stacking (Custom Type)</label>
-                                    </div>
-                                    {manualCamp.isStacking && (
-                                        <div className="animate-fade-in space-y-4">
-                                            <input type="text" placeholder="e.g. Mobile-Only / Genius / VIP" value={manualCamp.stackingName} onChange={(e)=>setManualCamp({...manualCamp, stackingName: e.target.value})} className="w-full bg-white border-2 border-orange-100 rounded-2xl p-3 font-black text-slate-700 text-xs shadow-sm focus:border-orange-500 outline-none"/>
-                                            <div className="flex items-center gap-2">
-                                                <label className="text-[8px] font-black text-orange-400 uppercase">Discount (%)</label>
-                                                <input type="number" value={manualCamp.stackingDiscount} onChange={(e)=>setManualCamp({...manualCamp, stackingDiscount: parseInt(e.target.value)})} className="w-full bg-white border-none rounded-2xl p-3 font-black text-slate-800 text-center shadow-sm"/>
-                                            </div>
+                                <div className="bg-slate-50 p-6 rounded-[36px] border border-slate-100 space-y-4">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Campaign Stacking Logic</label>
+                                    
+                                    <div className="flex items-center justify-between p-3 bg-white rounded-2xl border border-slate-100">
+                                        <div className="flex items-center gap-3">
+                                            <input type="checkbox" id="memberStack" checked={manualCamp.isStackableWithMember} onChange={(e)=>setManualCamp({...manualCamp, isStackableWithMember: e.target.checked})} className="w-5 h-5 accent-indigo-600 rounded-md"/>
+                                            <label htmlFor="memberStack" className="text-[10px] font-black text-slate-600 uppercase">Stack Member Rate</label>
                                         </div>
-                                    )}
+                                        <span className="text-[8px] font-bold text-slate-400 italic">~ 10% Extra</span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between p-3 bg-white rounded-2xl border border-slate-100">
+                                        <div className="flex items-center gap-3">
+                                            <input type="checkbox" id="mobileStack" checked={manualCamp.isStackableWithMobile} onChange={(e)=>setManualCamp({...manualCamp, isStackableWithMobile: e.target.checked})} className="w-5 h-5 accent-pink-600 rounded-md"/>
+                                            <label htmlFor="mobileStack" className="text-[10px] font-black text-slate-600 uppercase">Stack Mobile Rate</label>
+                                        </div>
+                                        <span className="text-[8px] font-bold text-slate-400 italic">~ 10% Extra</span>
+                                    </div>
+
+                                    <div className="pt-2 border-t border-slate-200">
+                                        <div className="flex items-center gap-3 mb-3">
+                                            <input type="checkbox" id="otherStack" checked={manualCamp.isStacking} onChange={(e)=>setManualCamp({...manualCamp, isStacking: e.target.checked})} className="w-5 h-5 accent-orange-600 rounded-md"/>
+                                            <label htmlFor="otherStack" className="text-[10px] font-black text-slate-600 uppercase">Custom Stack Promo</label>
+                                        </div>
+                                        {manualCamp.isStacking && (
+                                            <div className="animate-fade-in space-y-3">
+                                                <input type="text" placeholder="Promo Name (e.g. Genius)" value={manualCamp.stackingName} onChange={(e)=>setManualCamp({...manualCamp, stackingName: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl p-3 font-black text-slate-700 text-[10px] outline-none"/>
+                                                <div className="flex items-center gap-2">
+                                                    <label className="text-[8px] font-black text-orange-400 uppercase">Discount (%)</label>
+                                                    <input type="number" value={manualCamp.stackingDiscount} onChange={(e)=>setManualCamp({...manualCamp, stackingDiscount: parseInt(e.target.value)})} className="w-full bg-white border border-slate-200 rounded-xl p-3 font-black text-slate-800 text-center text-xs outline-none"/>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="pt-4 border-t border-slate-100 mt-4">
+                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block flex items-center gap-2 underline underline-offset-4 decoration-indigo-200">
+                                            <FileText size={12}/> Campaign Terms & Conditions (T&C)
+                                        </label>
+                                        <textarea 
+                                            placeholder="Ex: Min 10 bookings get 1 night free, Book 3 Pay 2, etc..." 
+                                            value={manualCamp.termsConditions || ''} 
+                                            onChange={(e)=>setManualCamp({...manualCamp, termsConditions: e.target.value})} 
+                                            className="w-full border-2 border-slate-50 bg-slate-50 p-6 rounded-[32px] font-bold text-slate-600 text-[11px] focus:border-indigo-500 outline-none h-32 transition-all shadow-inner"
+                                        />
+                                    </div>
                                 </div>
                             </div>
                         </div>
                         <div className="flex gap-4 mt-12">
                             <button onClick={()=>setShowManualModal(false)} className="flex-1 py-5 bg-slate-50 text-slate-400 rounded-[32px] font-black text-xs uppercase tracking-widest hover:bg-slate-100 transition-all">Cancel</button>
-                            <button onClick={saveManualCampaign} className="flex-1 py-5 bg-pink-600 text-white rounded-[32px] font-black text-xs uppercase tracking-widest hover:bg-pink-700 shadow-2xl shadow-pink-100 transition-all flex items-center justify-center gap-2">
+                            <button onClick={saveManualCampaign} className="flex-1 py-5 bg-pink-600 text-white rounded-[32px] font-black text-xs uppercase tracking-widest hover:bg-pink-700 shadow-2xl transition-all flex items-center justify-center gap-2">
                                 <Save size={18}/> Save & Sync Calendar
                             </button>
                         </div>
@@ -904,25 +1274,713 @@ Terima kasih.`;
 // --- APP MAIN SHELL ---
 
 const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState('campaigns');
+  const [activeTab, setActiveTab] = useStickyState('dashboard', 'revmax_active_tab');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [competitors, setCompetitors] = useState<Competitor[]>(initialCompetitorData);
-  const [forecastData] = useState(initialForecastData());
-  const [eventsData] = useState(initialEventsData);
+  
+  const [myProperties, setMyProperties] = useStickyState<MyProperty[]>(initialMyProperties, 'revmax_my_properties');
+  const [activePropertyId, setActivePropertyId] = useStickyState<string>(initialMyProperties[0].id, 'revmax_active_prop_id');
+  
+  const activeProperty = myProperties.find(p => p.id === activePropertyId) || myProperties[0];
+  const [competitors, setCompetitors] = useState<Competitor[]>(activeProperty.competitors);
 
-  const renderContent = () => {
+  // Sync competitors when property changes
+  useEffect(() => {
+    // Only update if the property ID actually changed to avoid infinite loops
+    setCompetitors(activeProperty.competitors);
+  }, [activePropertyId]);
+
+  // Update myProperties when competitors change
+  useEffect(() => {
+    // Check if competitors actually changed to avoid unnecessary updates
+    const currentProp = myProperties.find(p => p.id === activePropertyId);
+    if (currentProp && JSON.stringify(currentProp.competitors) !== JSON.stringify(competitors)) {
+      setMyProperties(prev => prev.map(p => p.id === activePropertyId ? { ...p, competitors } : p));
+    }
+  }, [competitors, activePropertyId, myProperties]);
+
+  // Dynamic forecast data based on active property price
+  const forecastData = initialForecastData().map(d => ({
+    ...d,
+    ourPrice: activeProperty.price,
+    competitorPrice: competitors.length > 0 
+      ? Math.round(competitors.reduce((acc, c) => acc + c.price, 0) / competitors.length)
+      : d.competitorPrice
+  }));
+  const [eventsData, setEventsData] = useStickyState<EventData[]>(initialEventsData, 'revmax_events_v2');
+  const [selectedArea, setSelectedArea] = useStickyState<string>('Bali', 'revmax_selected_area');
+  const [isEventsLoading, setIsEventsLoading] = useState(false);
+
+  const fetchEventsFromAI = async () => {
+    setIsEventsLoading(true);
+    try {
+      const prompt = `Cari dan berikan daftar event terupdate di ${selectedArea} untuk tahun 2026 yang relevan bagi hotel "${activeProperty.name}". 
+      
+      Tugas:
+      1. Sertakan SEMUA Public Holiday resmi di Indonesia untuk tahun 2026.
+      2. Sertakan event lokal, festival, konser, dan hari raya besar (Lebaran, Natal, Nyepi, dll) yang relevan untuk area tersebut.
+      3. Sertakan event atau holiday dari wilayah APAC (Asia-Pacific) dan ASEAN yang berpotensi membawa tamu internasional ke area ${selectedArea} (misal: Golden Week China/Japan, School Holiday Australia/Singapore, dll).
+      4. Berikan estimasi jumlah pengunjung (attendees) dan tingkat dampak (impact: High, Medium, Low) terhadap okupansi hotel.
+      
+      Berikan data dalam format array objek EventData.
+      PENTING: Gunakan tanggal yang valid di tahun 2026.`;
+      
+      const schema = {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.NUMBER },
+            name: { type: Type.STRING },
+            date: { type: Type.STRING, description: "Format YYYY-MM-DD" },
+            category: { type: Type.STRING },
+            impact: { type: Type.STRING, enum: ["High", "Medium", "Low"] },
+            attendees: { type: Type.NUMBER },
+            description: { type: Type.STRING }
+          },
+          required: ["id", "name", "date", "category", "impact", "attendees", "description"]
+        }
+      };
+
+      const data = await callGeminiJSON(prompt, schema, "You are a Market Intelligence Expert. Return only valid JSON array of events.");
+      if (Array.isArray(data)) {
+        setEventsData(data);
+      }
+    } catch (error) {
+      console.error("Failed to fetch events:", error);
+      alert("Gagal mengambil data event terbaru.");
+    } finally {
+      setIsEventsLoading(false);
+    }
+  };
+
+  // AI Assistant States
+  const [isAiChatOpen, setIsAiChatOpen] = useState(false);
+  const [aiChatMessages, setAiChatMessages] = useStickyState<{role: 'user' | 'ai', text: string}[]>([
+    { role: 'ai', text: "Halo! Saya NICO REV AI Assistant. Ada yang bisa saya bantu dengan strategi revenue hotel Anda hari ini?" }
+  ], 'revmax_chat_history');
+  const [chatInput, setChatInput] = useState("");
+  const [isChatLoading, setIsChatLoading] = useState(false);
+
+  // Dashboard AI States
+  const [dashboardInsight, setDashboardInsight] = useStickyState<string>("", 'revmax_dashboard_insight');
+  const [isInsightLoading, setIsInsightLoading] = useState(false);
+
+  // Pricing AI States
+  const [aiRecommendations, setAiRecommendations] = useStickyState<any[]>(pricingRecommendations, 'revmax_ai_recs_v3');
+  const [isRecsLoading, setIsRecsLoading] = useState(false);
+  const [barRate, setBarRate] = useStickyState<number>(activeProperty.price, 'revmax_bar_rate');
+  const [activePromotions, setActivePromotions] = useStickyState<any[]>([
+    { id: 1, name: 'Early Bird', discount: 15, type: 'Percentage', status: 'Active' },
+    { id: 2, name: 'Last Minute', discount: 10, type: 'Percentage', status: 'Active' }
+  ], 'revmax_active_promotions');
+  const [parityAnalysis, setParityAnalysis] = useStickyState<string>("", 'revmax_parity_analysis');
+  const [isParityLoading, setIsParityLoading] = useState(false);
+
+  // Reviews AI States
+  const [reviews, setReviews] = useStickyState<any[]>(recentReviews, 'revmax_reviews_data');
+  const [isReviewsSyncing, setIsReviewsSyncing] = useState(false);
+  const [reviewResponses, setReviewResponses] = useStickyState<Record<number, string>>({}, 'revmax_review_responses');
+  const [isReviewLoading, setIsReviewLoading] = useState<Record<number, boolean>>({});
+  const [reputationScore, setReputationScore] = useStickyState<number>(4.8, 'revmax_reputation_score');
+  const [guestMood, setGuestMood] = useStickyState<number>(92, 'revmax_guest_mood');
+
+  // OTA Analysis States
+  const [otaAnalyses, setOtaAnalyses] = useStickyState<OTAAnalysis[]>([], 'revmax_ota_analyses');
+  const [sopData, setSopData] = useStickyState<any[]>(INITIAL_SOPS, 'revmax_sop_data_v2');
+  const [activeSopId, setActiveSopId] = useState<string | null>(null);
+  const [isOtaLoading, setIsOtaLoading] = useState(false);
+  const [otaUrls, setOtaUrls] = useState<Record<string, string>>({
+    booking: "",
+    expedia: "",
+    agoda: "",
+    traveloka: "",
+    tiket: "",
+    trip: "",
+    website: ""
+  });
+
+  const analyzeOtaFrontPage = async () => {
+    const activeUrls = Object.entries(otaUrls).filter(([_, url]) => typeof url === 'string' && url.trim() !== "");
+    if (activeUrls.length === 0) {
+      alert("Silakan masukkan setidaknya satu link OTA.");
+      return;
+    }
+    setIsOtaLoading(true);
+    try {
+      const prompt = `Simulasikan analisa front page OTA untuk hotel "${activeProperty.name}".
+      Link yang diberikan:
+      ${activeUrls.map(([platform, url]) => `- ${platform}: ${url}`).join('\n')}
+      
+      Tugas:
+      1. Berikan analisa mendalam untuk SETIAP platform yang diberikan (Content, Visuals, Facilities, Description).
+      2. Berikan Comparison Summary: Bandingkan semua platform tersebut. Apa yang ada di satu platform tapi tidak ada di platform lain? Apa disparity kontennya?
+      3. Berikan Strategic Ideas: Apa yang perlu di-improve secara keseluruhan untuk sinkronisasi dan optimasi.
+      
+      Kembalikan data dalam format JSON object.`;
+
+      const schema = {
+        type: Type.OBJECT,
+        properties: {
+          platformAnalyses: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                platform: { type: Type.STRING },
+                url: { type: Type.STRING },
+                content: { type: Type.STRING },
+                visuals: { type: Type.STRING },
+                facilities: { type: Type.STRING },
+                description: { type: Type.STRING }
+              },
+              required: ["platform", "url", "content", "visuals", "facilities", "description"]
+            }
+          },
+          comparisonSummary: { type: Type.STRING },
+          strategicIdeas: { type: Type.STRING }
+        },
+        required: ["platformAnalyses", "comparisonSummary", "strategicIdeas"]
+      };
+
+      const result = await callGeminiJSON(prompt, schema, "You are an OTA Optimization & Channel Management Expert.");
+      
+      const newAnalysis: OTAAnalysis = {
+        id: Date.now().toString(),
+        propertyId: activePropertyId,
+        propertyName: activeProperty.name,
+        analysisDate: new Date().toLocaleString('id-ID'),
+        ...result
+      };
+
+      setOtaAnalyses(prev => [newAnalysis, ...prev]);
+      setOtaUrls({
+        booking: "",
+        expedia: "",
+        agoda: "",
+        traveloka: "",
+        tiket: "",
+        trip: "",
+        website: ""
+      });
+      alert("Analisa Multi-OTA berhasil dibuat dan disimpan otomatis.");
+    } catch (error) {
+      console.error(error);
+      alert("Gagal melakukan analisa OTA.");
+    } finally {
+      setIsOtaLoading(false);
+    }
+  };
+
+  const deleteOtaAnalysis = (id: string) => {
+    setOtaAnalyses(prev => prev.filter(a => a.id !== id));
+  };
+
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isAiChatOpen) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [aiChatMessages, isAiChatOpen]);
+
+  const handleSendChat = async () => {
+    if (!chatInput.trim()) return;
+    const userMsg = { role: 'user' as const, text: chatInput };
+    setAiChatMessages(prev => [...prev, userMsg]);
+    setChatInput("");
+    setIsChatLoading(true);
+
+    try {
+      const context = `
+        Current KPIs: Occupancy 78%, ADR Rp 1.2M, RevPAR Rp 936k.
+        Forecast: Next 7 days average 82% occupancy.
+        Competitors: Average price Rp 1.3M.
+        Events: International Tech Conf (25 Okt), Music Festival (27 Okt).
+      `;
+      const response = await callGeminiAPI(chatInput, `You are NICO REV AI Assistant, a professional hotel revenue management expert. Use this context: ${context}. Keep answers concise and strategic.`);
+      setAiChatMessages(prev => [...prev, { role: 'ai', text: response }]);
+    } catch (error) {
+      setAiChatMessages(prev => [...prev, { role: 'ai', text: "Maaf, saya mengalami gangguan teknis saat menghubungi otak AI saya." }]);
+    } finally {
+      setIsChatLoading(false);
+    }
+  };
+
+  const generateDashboardInsight = async () => {
+    setIsInsightLoading(true);
+    try {
+      const prompt = `Analisis data KPI untuk hotel "${activeProperty.name}": Occupancy 78% (+4.2%), ADR Rp 1.2M (-2.1%), RevPAR Rp 936k (+1.5%), Market Share 24.5% (Rank #2). Berikan 3 poin insight strategis singkat dan tajam dalam bahasa Indonesia.`;
+      const insight = await callGeminiAPI(prompt, "You are a Senior Revenue Manager AI specializing in luxury resorts.");
+      setDashboardInsight(insight);
+    } catch (error) {
+      setDashboardInsight("Gagal memuat insight AI. Pastikan koneksi internet stabil.");
+    } finally {
+      setIsInsightLoading(false);
+    }
+  };
+
+  const generateAiRecommendations = async () => {
+    setIsRecsLoading(true);
+    try {
+      const schema = {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            date: { type: Type.STRING },
+            recommend: { type: Type.NUMBER },
+            current: { type: Type.NUMBER },
+            marketAvg: { type: Type.NUMBER, description: "Average market price for this date" },
+            confidence: { type: Type.NUMBER, description: "AI confidence score from 0 to 100" },
+            status: { type: Type.STRING },
+            reason: { type: Type.STRING }
+          },
+          required: ["date", "recommend", "current", "marketAvg", "confidence", "status", "reason"]
+        }
+      };
+      const prompt = `Berdasarkan data event mendatang: ${JSON.stringify(eventsData.slice(0, 5))} 
+      dan promosi yang sedang aktif (Saved OTA Setups): ${JSON.stringify(activePromotions)}.
+      
+      Hotel: "${activeProperty.name}"
+      BAR Saat Ini: Rp ${barRate.toLocaleString()}
+      
+      Tugas:
+      1. Identifikasi tanggal-tanggal event yang beririsan dengan "Stay Period" dari promosi yang aktif.
+      2. Hasilkan 3 rekomendasi optimasi harga (AI Rate) untuk tanggal-tanggal tersebut.
+      3. AI harus mempertimbangkan:
+         - Demand dari event (tinggi/rendah).
+         - Efektivitas promo yang berjalan pada periode tersebut (Stay Period).
+         - Pastikan harga rekomendasi (AI Optimal) sudah memperhitungkan layering promo agar Nett tetap sehat.
+      
+      Gunakan format tanggal saat ini (tahun 2026). Sertakan marketAvg dan confidence score.`;
+      const recs = await callGeminiJSON(prompt, schema, "Generate pricing recommendations based on upcoming events.");
+      setAiRecommendations(recs);
+    } catch (error) {
+      console.error(error);
+      alert("Gagal generate rekomendasi AI.");
+    } finally {
+      setIsRecsLoading(false);
+    }
+  };
+
+  const analyzePricingParity = async () => {
+    if (!otaUrls.booking) {
+      alert("Silakan masukkan link Booking.com di tab OTA Analysis terlebih dahulu.");
+      return;
+    }
+    setIsParityLoading(true);
+    try {
+      const prompt = `Analisis paritas harga untuk hotel "${activeProperty.name}".
+      BAR Rate (Internal): Rp ${barRate.toLocaleString()}
+      Booking.com Link: ${otaUrls.booking}
+      Active Promotions: ${JSON.stringify(activePromotions)}
+      Competitors: ${JSON.stringify(competitors.map(c => ({ name: c.name, price: c.price })))}
+      
+      Tugas:
+      1. Simulasikan pengecekan harga real-time di Booking.com (berdasarkan link).
+      2. Bandingkan BAR Rate internal dengan harga yang tampil di Booking.com.
+      3. Analisis apakah promosi yang berjalan (Early Bird, Last Minute, dll) sudah kompetitif dibandingkan dengan harga kompetitor.
+      4. Berikan rekomendasi apakah perlu penyesuaian BAR atau penambahan/perubahan skema promosi.
+      
+      Berikan hasil analisa dalam bahasa Indonesia yang profesional.`;
+      
+      const response = await callGeminiAPI(prompt, "You are a Senior Revenue Management & Distribution Expert.");
+      setParityAnalysis(response);
+    } catch (error) {
+      setParityAnalysis("Gagal melakukan analisa paritas. Silakan coba lagi.");
+    } finally {
+      setIsParityLoading(false);
+    }
+  };
+
+  const draftReviewResponse = async (reviewId: number, reviewText: string) => {
+    setIsReviewLoading(prev => ({ ...prev, [reviewId]: true }));
+    try {
+      const prompt = `Berikan draf balasan profesional, personal, dan ramah mewakili hotel "${activeProperty.name}" untuk ulasan tamu berikut: "${reviewText}". Gunakan bahasa Indonesia yang elegan.`;
+      const response = await callGeminiAPI(prompt, "You are a Professional Hotel Guest Relations AI at a luxury resort.");
+      setReviewResponses(prev => ({ ...prev, [reviewId]: response }));
+    } catch (error) {
+      alert("Gagal membuat draf balasan AI.");
+    } finally {
+      setIsReviewLoading(prev => ({ ...prev, [reviewId]: false }));
+    }
+  };
+
+  const fetchRealtimeReviews = async () => {
+    const activeUrls = Object.entries(otaUrls).filter(([_, url]) => typeof url === 'string' && url.trim() !== "");
+    if (activeUrls.length === 0) {
+      alert("Silakan masukkan setidaknya satu link OTA di tab OTA Analysis untuk sinkronisasi ulasan.");
+      return;
+    }
+    setIsReviewsSyncing(true);
+    try {
+      const prompt = `Simulasikan pengambilan ulasan tamu terbaru secara real-time untuk hotel "${activeProperty.name}" dari link berikut:
+      ${activeUrls.map(([platform, url]) => `- ${platform}: ${url}`).join('\n')}
+      
+      Tugas:
+      Hasilkan 5 ulasan tamu terbaru yang realistis, mencakup berbagai platform yang diberikan.
+      Sertakan nama tamu, sumber (platform), tanggal (misal: "2 jam yang lalu", "Kemarin"), rating (1-5), dan teks ulasan dalam bahasa Indonesia yang natural.
+      
+      Kembalikan data dalam format JSON array of objects.`;
+
+      const schema = {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.NUMBER },
+            guest: { type: Type.STRING },
+            source: { type: Type.STRING },
+            date: { type: Type.STRING },
+            rating: { type: Type.NUMBER },
+            text: { type: Type.STRING }
+          },
+          required: ["id", "guest", "source", "date", "rating", "text"]
+        }
+      };
+
+      const result = await callGeminiJSON(prompt, schema, "You are a Reputation Management Expert.");
+      if (Array.isArray(result)) {
+        setReviews(result);
+        
+        // Update Reputation Score & Mood based on new reviews
+        const avgRating = result.reduce((acc, r) => acc + r.rating, 0) / result.length;
+        setReputationScore(Number(avgRating.toFixed(1)));
+        
+        const positiveReviews = result.filter(r => r.rating >= 4).length;
+        setGuestMood(Math.round((positiveReviews / result.length) * 100));
+      }
+    } catch (error) {
+      console.error("Failed to fetch reviews:", error);
+      alert("Gagal mengambil ulasan terbaru.");
+    } finally {
+      setIsReviewsSyncing(false);
+    }
+  };
+
+  const [marketIntel, setMarketIntel] = useStickyState<string>("", 'revmax_market_intel');
+  const [isIntelLoading, setIsIntelLoading] = useState(false);
+
+  const generateMarketIntel = async () => {
+    setIsIntelLoading(true);
+    try {
+      const prompt = `Berikan update intelijen pasar singkat untuk industri perhotelan di sekitar hotel "${activeProperty.name}" di Bali hari ini. Sebutkan tren booking, event lokal yang berpengaruh, dan saran strategi harga umum.`;
+      const intel = await callGeminiAPI(prompt, "You are a Market Intelligence Analyst AI.");
+      setMarketIntel(intel);
+    } catch (error) {
+      setMarketIntel("Gagal memuat intelijen pasar.");
+    } finally {
+      setIsIntelLoading(false);
+    }
+  };
+
+  const [compAnalysis, setCompAnalysis] = useStickyState<string>("", 'revmax_comp_analysis');
+  const [isCompLoading, setIsCompLoading] = useState(false);
+  const [isPriceSyncing, setIsPriceSyncing] = useState(false);
+  const [showCompModal, setShowCompModal] = useState(false);
+  const [editingComp, setEditingComp] = useState<Partial<Competitor> | null>(null);
+
+  // Auto-update rates based on current date
+  useEffect(() => {
+    const today = new Date().toDateString();
+    const lastUpdate = localStorage.getItem('revmax_last_rate_update');
+    
+    if (lastUpdate !== today) {
+      // Simulate market rate fluctuation based on date
+      const updatedComps = competitors.map(c => {
+        const daySeed = new Date().getDate();
+        const fluctuation = (daySeed % 10) - 5; // -5% to +4%
+        const newPrice = Math.round(c.price * (1 + fluctuation / 100) / 1000) * 1000;
+        return { ...c, price: newPrice };
+      });
+      setCompetitors(updatedComps);
+      localStorage.setItem('revmax_last_rate_update', today);
+    }
+  }, []);
+
+  const syncCompetitorPrices = async () => {
+    setIsPriceSyncing(true);
+    try {
+      const compsWithUrl = competitors.filter(c => c.url && c.url.includes('booking.com'));
+      const myPropertyHasUrl = activeProperty.url && activeProperty.url.includes('booking.com');
+      
+      if (compsWithUrl.length === 0 && !myPropertyHasUrl) {
+        alert("Tidak ada link Booking.com yang valid untuk di-sync (baik di properti kita maupun kompetitor).");
+        return;
+      }
+
+      const now = new Date();
+      const dateString = now.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+
+      const prompt = `
+        Simulasikan pengambilan harga (scraping) terbaru dari Booking.com untuk properti berikut pada tanggal ${dateString}:
+        
+        PROPERTI KITA:
+        ${myPropertyHasUrl ? `- ${activeProperty.name} (URL: ${activeProperty.url}, Harga Saat Ini: Rp ${activeProperty.price.toLocaleString()})` : '(Tidak ada link Booking.com)'}
+        
+        KOMPETITOR:
+        ${compsWithUrl.map(c => `- ${c.name} (URL: ${c.url}, Harga Saat Ini: Rp ${c.price.toLocaleString()}, ID: ${c.id})`).join('\n')}
+        
+        Tugas:
+        1. Analisis URL Booking.com yang diberikan untuk memahami segmen pasar masing-masing hotel.
+        2. Berikan estimasi harga TERBARU (IDR) yang masuk akal untuk tanggal ${dateString} berdasarkan tren pasar perhotelan saat ini.
+        3. Pastikan ada variasi harga dari "Harga Saat Ini" (antara -10% hingga +15%) untuk mencerminkan dinamika pasar real-time hari ini.
+        4. Harga harus dibulatkan ke ribuan terdekat (misal: 1.250.000).
+        
+        Kembalikan data dalam format JSON object dengan:
+        - myNewPrice: number (harga baru untuk properti kita, null jika tidak ada link)
+        - competitorUpdates: array of objects { id: number, newPrice: number }
+      `;
+
+      const schema = {
+        type: Type.OBJECT,
+        properties: {
+          myNewPrice: { type: Type.NUMBER, nullable: true },
+          competitorUpdates: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.NUMBER },
+                newPrice: { type: Type.NUMBER }
+              },
+              required: ["id", "newPrice"]
+            }
+          }
+        },
+        required: ["competitorUpdates"]
+      };
+
+      const results = await callGeminiJSON(prompt, schema, "You are a Market Intelligence Scraper AI.");
+      
+      if (!results || !results.competitorUpdates) {
+        throw new Error("Invalid response from AI Scraper");
+      }
+
+      // 1. Update Properti Kita jika ada harga baru
+      let finalMyPrice = activeProperty.price;
+      if (results.myNewPrice) {
+        finalMyPrice = results.myNewPrice;
+        setMyProperties(prev => prev.map(p => p.id === activePropertyId ? { ...p, price: results.myNewPrice } : p));
+      }
+
+      // 2. Update Kompetitor
+      setCompetitors(prev => {
+        const updated = prev.map(c => {
+          const update = results.competitorUpdates.find((r: any) => r.id === c.id);
+          if (update) {
+            return { ...c, price: update.newPrice, parity: update.newPrice > finalMyPrice ? 'Higher' : 'Lower' };
+          }
+          return c;
+        });
+        return updated;
+      });
+      
+      alert(`Berhasil sinkronisasi harga untuk properti Anda dan ${results.competitorUpdates.length} kompetitor untuk tanggal ${dateString}.`);
+    } catch (error) {
+      console.error(error);
+      alert("Gagal melakukan sync harga otomatis.");
+    } finally {
+      setIsPriceSyncing(false);
+    }
+  };
+
+  const handleSaveCompetitor = (comp: Partial<Competitor>) => {
+    if (comp.id) {
+      setCompetitors(competitors.map(c => c.id === comp.id ? { ...c, ...comp } as Competitor : c));
+    } else {
+      const newId = Math.max(0, ...competitors.map(c => c.id)) + 1;
+      setCompetitors([...competitors, { ...comp, id: newId } as Competitor]);
+    }
+    setShowCompModal(false);
+    setEditingComp(null);
+  };
+
+  const handleDeleteCompetitor = (id: number) => {
+    if (confirm("Hapus kompetitor ini?")) {
+      setCompetitors(competitors.filter(c => c.id !== id));
+    }
+  };
+
+  const generateCompAnalysis = async () => {
+    setIsCompLoading(true);
+    try {
+      const prompt = `Analisis data kompetitor untuk hotel "${activeProperty.name}" berikut: ${JSON.stringify(competitors)}. 
+      
+      Berikan analisis yang sangat terstruktur:
+      1. **Market Positioning Overview**: Dimana posisi kita (Premium, Value, atau Laggard).
+      2. **Key Strategic Threats**: Identifikasi kompetitor yang paling mengancam.
+      3. **Actionable Recommendations**: 3-5 langkah konkret untuk memenangkan market share.
+      
+      Gunakan format Markdown (bullet points, bold text) agar mudah dibaca. Bahasa Indonesia yang profesional.`;
+      const analysis = await callGeminiAPI(prompt, "You are a Competitive Intelligence Expert AI.");
+      setCompAnalysis(analysis);
+    } catch (error) {
+      setCompAnalysis("Gagal memuat analisis kompetitor.");
+    } finally {
+      setIsCompLoading(false);
+    }
+  };
+
+    const [allCampaigns] = useStickyState<Campaign[]>([], 'revmax_all_campaigns');
+
+    const renderContent = () => {
     switch (activeTab) {
-      case 'dashboard': return <DashboardView forecastData={forecastData} />;
-      case 'competitors': return <CompetitorView competitors={competitors} forecastData={forecastData} />;
-      case 'events': return <EventsView eventsData={eventsData} />;
-      case 'forecast': return <ForecastView forecastData={forecastData} />;
-      case 'pricing': return <PricingView />;
+      case 'dashboard': return <DashboardView forecastData={forecastData} insight={dashboardInsight} onGenerateInsight={generateDashboardInsight} isLoading={isInsightLoading} marketIntel={marketIntel} onGenerateIntel={generateMarketIntel} isIntelLoading={isIntelLoading} />;
+      case 'competitors': return (
+        <>
+          <CompetitorView 
+            competitors={competitors} 
+            forecastData={forecastData} 
+            analysis={compAnalysis} 
+            onGenerateAnalysis={generateCompAnalysis} 
+            isLoading={isCompLoading} 
+            onManage={() => setShowCompModal(true)}
+            onEdit={(c) => { setEditingComp(c); setShowCompModal(true); }}
+            onDelete={handleDeleteCompetitor}
+            myPrice={activeProperty.price}
+            onSyncPrices={syncCompetitorPrices}
+            isSyncing={isPriceSyncing}
+          />
+          {showCompModal && (
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[300] flex items-center justify-center p-4 animate-fade-in">
+              <div className="bg-white rounded-[40px] w-full max-w-lg overflow-hidden shadow-2xl border border-slate-100 animate-scale-in">
+                <div className="p-8 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+                  <div>
+                    <h3 className="text-2xl font-black text-slate-800 tracking-tight">{editingComp ? 'Edit Competitor' : 'Add Competitor'}</h3>
+                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">Market Positioning Setup</p>
+                  </div>
+                  <button onClick={() => { setShowCompModal(false); setEditingComp(null); }} className="w-10 h-10 bg-white rounded-2xl flex items-center justify-center text-slate-400 hover:text-slate-600 shadow-sm transition-all"><X size={20}/></button>
+                </div>
+                <div className="p-8 space-y-6">
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Property Name</label>
+                    <input 
+                      type="text" 
+                      defaultValue={editingComp?.name}
+                      placeholder="e.g. Luxury Resort Bali"
+                      className="w-full bg-slate-50 border-none rounded-2xl px-6 py-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                      id="comp-name"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Current Rate (IDR)</label>
+                      <input 
+                        type="number" 
+                        defaultValue={editingComp?.price}
+                        placeholder="1200000"
+                        className="w-full bg-slate-50 border-none rounded-2xl px-6 py-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                        id="comp-price"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Rating</label>
+                      <input 
+                        type="number" 
+                        step="0.1"
+                        defaultValue={editingComp?.rating}
+                        placeholder="4.5"
+                        className="w-full bg-slate-50 border-none rounded-2xl px-6 py-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                        id="comp-rating"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Booking.com Link</label>
+                    <input 
+                      type="url" 
+                      defaultValue={editingComp?.url}
+                      placeholder="https://booking.com/..."
+                      className="w-full bg-slate-50 border-none rounded-2xl px-6 py-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                      id="comp-url"
+                    />
+                  </div>
+                  <button 
+                    onClick={() => {
+                      const name = (document.getElementById('comp-name') as HTMLInputElement).value;
+                      const price = parseInt((document.getElementById('comp-price') as HTMLInputElement).value);
+                      const rating = parseFloat((document.getElementById('comp-rating') as HTMLInputElement).value);
+                      const url = (document.getElementById('comp-url') as HTMLInputElement).value;
+                      if (name && price) {
+                        handleSaveCompetitor({ id: editingComp?.id, name, price, rating, url, parity: price > activeProperty.price ? 'Higher' : 'Lower' });
+                      }
+                    }}
+                    className="w-full py-5 bg-indigo-600 text-white rounded-[32px] font-black text-xs uppercase tracking-widest hover:bg-indigo-700 shadow-2xl shadow-indigo-200 transition-all flex items-center justify-center gap-2"
+                  >
+                    <Save size={18}/> Save Competitor
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      );
+      case 'events': return <EventsView eventsData={eventsData} selectedArea={selectedArea} onAreaChange={setSelectedArea} onFetch={fetchEventsFromAI} isLoading={isEventsLoading} />;
+      case 'forecast': return <ForecastView forecastData={forecastData} competitors={competitors} eventsData={eventsData} activeProperty={activeProperty} />;
+      case 'pricing': return (
+        <PricingView 
+          recommendations={aiRecommendations} 
+          onOptimize={generateAiRecommendations} 
+          isLoading={isRecsLoading}
+          barRate={barRate}
+          setBarRate={setBarRate}
+          promotions={activePromotions}
+          setPromotions={setActivePromotions}
+          onAnalyzeParity={analyzePricingParity}
+          parityAnalysis={parityAnalysis}
+          isParityLoading={isParityLoading}
+          bookingUrl={otaUrls.booking}
+          onDeletePromotion={(id) => setActivePromotions(prev => prev.filter(p => p.id !== id))}
+          onAddPromotion={() => {
+            const name = prompt("Nama Promosi:");
+            const discount = Number(prompt("Diskon (%):"));
+            if (name && !isNaN(discount)) {
+              setActivePromotions(prev => [...prev, { id: Date.now(), name, discount, type: 'Percentage', status: 'Active' }]);
+            }
+          }}
+        />
+      );
       case 'campaigns': return <CampaignView />;
       case 'rules': return <RulesView />;
-      case 'reviews': return <ReviewsView />;
-      case 'reports': return <ReportsView />;
-      case 'admin': return <AdminView competitors={competitors} setCompetitors={setCompetitors} />;
-      default: return <DashboardView forecastData={forecastData} />;
+      case 'reviews': return (
+        <ReviewsView 
+          reviews={reviews}
+          reviewResponses={reviewResponses} 
+          onDraft={draftReviewResponse} 
+          isLoading={isReviewLoading}
+          onSync={fetchRealtimeReviews}
+          isSyncing={isReviewsSyncing}
+          otaUrls={otaUrls}
+          setOtaUrls={setOtaUrls}
+          reputationScore={reputationScore}
+          guestMood={guestMood}
+        />
+      );
+      case 'ota-analysis': return (
+        <OTAAnalysisView 
+          analyses={otaAnalyses.filter(a => a.propertyId === activePropertyId)} 
+          onAnalyze={analyzeOtaFrontPage} 
+          isLoading={isOtaLoading} 
+          otaUrls={otaUrls} 
+          setOtaUrls={setOtaUrls}
+          onDelete={deleteOtaAnalysis}
+        />
+      );
+      case 'reports': return (
+        <ReportsView 
+          competitors={competitors}
+          activeProperty={activeProperty}
+          events={eventsData}
+          promotions={activePromotions}
+          otaAnalyses={otaAnalyses.filter(a => a.propertyId === activePropertyId)}
+          forecastData={forecastData}
+          campaigns={allCampaigns}
+        />
+      );
+      case 'sop': return <SOPView data={sopData} setData={setSopData} activeSopId={activeSopId} setActiveSopId={setActiveSopId} />;
+      case 'admin': return <AdminView competitors={competitors} setCompetitors={setCompetitors} myProperties={myProperties} setMyProperties={setMyProperties} activePropertyId={activePropertyId} setActivePropertyId={setActivePropertyId} />;
+      default: return <DashboardView forecastData={forecastData} insight={dashboardInsight} onGenerateInsight={generateDashboardInsight} isLoading={isInsightLoading} />;
     }
   };
 
@@ -934,8 +1992,10 @@ const App: React.FC = () => {
     { id: 'pricing', label: 'Pricing', icon: DollarSign },
     { id: 'campaigns', label: 'Campaign AI', icon: Target },
     { id: 'rules', label: 'Rules', icon: ShieldAlert },
+    { id: 'ota-analysis', label: 'OTA Analysis', icon: FileSearch },
     { id: 'reviews', label: 'Reviews', icon: MessageSquare },
     { id: 'reports', label: 'Reports', icon: FileText },
+    { id: 'sop', label: 'E-commerce SOP', icon: ClipboardList },
     { id: 'admin', label: 'Settings', icon: Settings },
   ];
 
@@ -943,7 +2003,7 @@ const App: React.FC = () => {
     <div className="flex h-screen bg-slate-50 font-sans text-slate-800 overflow-hidden">
       <aside className={`${isSidebarOpen ? 'w-64' : 'w-20'} bg-white border-r border-slate-200 transition-all duration-300 flex flex-col z-20 shadow-xl`}>
         <div className="p-6 flex items-center justify-between">
-           {isSidebarOpen ? <div className="flex items-center gap-2 text-indigo-700 font-black text-xl tracking-tight"><div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-black">R</div>RevMax</div> : <div className="mx-auto w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-black">R</div>}
+           {isSidebarOpen ? <div className="flex items-center gap-2 text-indigo-700 font-black text-xl tracking-tight"><div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-black">N</div>NICO REV AI</div> : <div className="mx-auto w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-black">N</div>}
            <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="hidden lg:block text-slate-400 hover:text-slate-600"><Menu size={20} /></button>
         </div>
         <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto custom-scrollbar">
@@ -959,76 +2019,2922 @@ const App: React.FC = () => {
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-8 z-10 shadow-sm">
            <h1 className="text-xl font-black text-slate-800 capitalize tracking-tight">{navItems.find(i => i.id === activeTab)?.label}</h1>
-           <div className="flex items-center gap-4"><div className="px-4 py-1.5 bg-slate-50 border border-slate-100 rounded-full text-[11px] font-black text-slate-500 flex items-center gap-2 shadow-sm"><Building size={14} className="text-indigo-500"/> Grand Luxury Bali <ChevronDown size={14} /></div></div>
+           <div className="flex items-center gap-4">
+             <div className="relative group">
+               <div className="px-4 py-1.5 bg-slate-50 border border-slate-100 rounded-full text-[11px] font-black text-slate-500 flex items-center gap-2 shadow-sm cursor-pointer hover:bg-slate-100 transition-all">
+                 <Building size={14} className="text-indigo-500"/> {activeProperty.name} <ChevronDown size={14} />
+               </div>
+               <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50">
+                 {myProperties.map(p => (
+                   <button 
+                     key={p.id} 
+                     onClick={() => setActivePropertyId(p.id)}
+                     className={`w-full text-left px-5 py-3 text-[11px] font-black uppercase tracking-widest hover:bg-slate-50 transition-all ${activePropertyId === p.id ? 'text-indigo-600 bg-indigo-50/50' : 'text-slate-500'}`}
+                   >
+                     {p.name}
+                   </button>
+                 ))}
+                 <div className="border-t border-slate-50 p-2">
+                   <button 
+                     onClick={() => setActiveTab('admin')}
+                     className="w-full text-center py-2 text-[9px] font-black text-indigo-400 uppercase hover:text-indigo-600"
+                   >
+                     Manage Properties
+                   </button>
+                 </div>
+               </div>
+             </div>
+           </div>
         </header>
         <div className="flex-1 overflow-auto p-8 bg-slate-50/50 custom-scrollbar">{renderContent()}</div>
       </main>
+
+      {/* AI ASSISTANT FLOATING CHAT */}
+      <div className={`fixed bottom-6 right-6 z-[200] flex flex-col items-end transition-all duration-300 ${isAiChatOpen ? 'w-full max-w-md' : 'w-14'}`}>
+        {isAiChatOpen && (
+          <div className="bg-white rounded-[32px] shadow-2xl border border-slate-200 w-full mb-4 flex flex-col overflow-hidden animate-fade-in-up h-[600px]">
+            <div className="bg-indigo-600 p-6 text-white flex justify-between items-center">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center"><Sparkles size={20}/></div>
+                <div>
+                  <h4 className="font-black text-sm uppercase tracking-widest">NICO REV AI Assistant</h4>
+                  <p className="text-[10px] opacity-80 font-bold">Online • Revenue Strategist</p>
+                </div>
+              </div>
+              <button onClick={() => setIsAiChatOpen(false)} className="hover:bg-white/20 p-2 rounded-full transition-colors"><X size={20}/></button>
+            </div>
+            
+            <div className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar bg-slate-50">
+              {aiChatMessages.map((msg, i) => (
+                <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                  <div className={`max-w-[85%] p-4 rounded-2xl text-sm font-medium leading-relaxed shadow-sm ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-tr-none' : 'bg-white text-slate-700 rounded-tl-none border border-slate-100'}`}>
+                    {msg.text}
+                  </div>
+                </div>
+              ))}
+              {isChatLoading && (
+                <div className="flex justify-start">
+                  <div className="bg-white p-4 rounded-2xl rounded-tl-none border border-slate-100 shadow-sm flex items-center gap-2">
+                    <Loader size={16} className="animate-spin text-indigo-600"/>
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">AI is thinking...</span>
+                  </div>
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            <div className="p-4 bg-white border-t border-slate-100 flex gap-2">
+              <input 
+                type="text" 
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleSendChat()}
+                placeholder="Tanya strategi revenue..."
+                className="flex-1 bg-slate-50 border-none rounded-2xl px-4 py-3 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+              />
+              <button 
+                onClick={handleSendChat}
+                disabled={isChatLoading || !chatInput.trim()}
+                className="w-12 h-12 bg-indigo-600 text-white rounded-2xl flex items-center justify-center hover:bg-indigo-700 transition-all disabled:opacity-50 shadow-lg shadow-indigo-200"
+              >
+                <Send size={20}/>
+              </button>
+            </div>
+          </div>
+        )}
+        <button 
+          onClick={() => setIsAiChatOpen(!isAiChatOpen)}
+          className={`w-14 h-14 rounded-2xl flex items-center justify-center shadow-2xl transition-all duration-500 hover:scale-110 ${isAiChatOpen ? 'bg-slate-900 text-white rotate-90' : 'bg-indigo-600 text-white'}`}
+        >
+          {isAiChatOpen ? <X size={24}/> : <MessageCircle size={24}/>}
+        </button>
+      </div>
     </div>
   );
 };
 
 // --- KPI COMPONENTS ---
 
-const DashboardView: React.FC<{ forecastData: ForecastDay[] }> = ({ forecastData }) => {
+const INITIAL_SOPS = [
+  {
+    id: 'update-harga',
+    title: 'Update Harga di Channel Manager',
+    definition: 'Melakukan perubahan dan update harga di Channel Manager',
+    subjects: ['Revenue', 'Properti PIC', 'Third Party System'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses pengubahan harga di Channel Manager',
+    steps: [
+      { id: 1, process: 'Menginformasikan properti harga yang akan di setup atau Menerima informasi/permintaan dari properti bahwa akan ada harga yang akan dirubah', daci: 'Revenue', notes: 'pastikan untuk harga yang di mention apakah akan di setup sebagai harga jual, nett after OTA saja atau nett after OTA & eCommerceLoka' },
+      { id: 2, process: 'Jika properti sudah setuju, silahkan melakukan perhitungan terlebih dahulu dengan menyesuaikan Promotions dan Program yang tersetup untuk properti tersebut', daci: 'Revenue & Properti PIC', notes: '' },
+      { id: 3, process: 'Jika sudah mendapatkan harga BAR yang sesuai, login ke LokaEngine', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Pilih nama properti pada LokaEngine', daci: 'Revenue', notes: '' },
+      { id: 5, process: 'Masuk ke submenu Monthly Deals', daci: 'Revenue', notes: '' },
+      { id: 6, process: 'Silahkan di sesuaikan apakah akan day by date update atau akan bulk update', daci: 'Revenue', notes: '' },
+      { id: 7, process: 'Dipilih periode perubahan harga dan tipe kamar yang akan dirubah harganya kemudian di klik update', daci: 'Revenue', notes: '' },
+      { id: 8, process: 'Jika sudah terupdate, bisa dilakukan OTA update untuk room type yang sudah dirubah harganya', daci: 'Revenue', notes: '' },
+      { id: 9, process: 'Check di masing-masing OTA setelah melakukan perubahan harga apakah sudah sesuai atau belum', daci: 'Revenue', notes: '' },
+      { id: 10, process: 'Jika belum tereflek, bisa dilakukan pengecekan lebih lanjut di channel manager ataupun dengan group BookandLink', daci: 'Revenue & Third Party System', notes: 'Chat di group BookandLink dan di jelaskan kendalanya' },
+      { id: 11, process: 'Jika sudah menemukan masalahnya, silahkan di update kembali & di check kembali sampai sudah tereflek di masing-masing OTA', daci: 'Revenue', notes: '' },
+      { id: 12, process: 'Jika sudah sesuai, silahkan di informasikan ke properti jika harga sudah di update dan sudah tereflek ke masing-masing OTA', daci: 'Revenue & Properti PIC', notes: '' }
+    ]
+  },
+  {
+    id: 'termination',
+    title: 'Termination Process',
+    definition: 'Melakukan pemutusan hubungan kerja dengan properti yang tidak memperpanjang kerjasama dengan eCommerceLoka',
+    subjects: ['Revenue', 'Properti PIC', 'Market Manager OTA', 'Business Development Team', 'Finance Team', 'Third Party System'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses pemutusan hubungan kerja dengan properti yang tidak memperpanjang kerjasama dengan eCommerceLoka',
+    steps: [
+      { id: 1, process: 'Menunggu konfirmasi dari tim Business Development', daci: 'Revenue & Business Development', notes: 'Menunggu effective date termination' },
+      { id: 2, process: 'Melakukan pengecekan ke tim finance, apakah properti memiliki outstanding invoice', daci: 'Revenue & Finance Team', notes: 'Jika masih ada outstanding, ditunggu sampai semua clear' },
+      { id: 3, process: 'Mengirimkan Pre-termination letter ke properti by WhatsApp Group', daci: 'Revenue', notes: 'Difollow up terus sampai ter-ttd' },
+      { id: 4, process: 'Men-stop sell properti terkait di LokaEngine selama dua tahun kedepan', daci: 'Revenue', notes: '' },
+      { id: 5, process: 'Menarik future reservasi di LokaEngine untuk dua tahun kedepan', daci: 'Revenue', notes: '' },
+      { id: 6, process: 'Menyiapkan termination access', daci: 'Revenue', notes: 'File ada di Google Drive' },
+      { id: 7, process: 'Men-take out semua hal related dengan promosi & ecommerceloka', daci: 'Revenue', notes: 'Promotions, Contact, Host' },
+      { id: 8, process: 'Mengirimkan email ke semua OTAs mengenai pemutusan hubungan kerja properti dengan eCommerceLoka', daci: 'Revenue & Market Manager OTA', notes: '' },
+      { id: 9, process: 'Mengirimkan email ke pihak Third Party System mengenai termination', daci: 'Revenue & Third Party System', notes: 'Request untuk menonaktifkan properti terkait' },
+      { id: 10, process: 'Mengirimkan Termination Access dan Future Booking Properti', daci: 'Revenue', notes: 'Dikirimkan melalui WAG' }
+    ]
+  },
+  {
+    id: 'new-property',
+    title: 'Create New Property',
+    definition: 'Membuat sistem untuk properti yang baru join dengan eCommerceLoka di sistem BookandLink',
+    subjects: ['Revenue', 'Third Party System PIC (BookandLink)', 'Acquisition'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses pembuatan sistem untuk properti yang baru bekerjasama dengan eCommerceLoka',
+    steps: [
+      { id: 1, process: 'Menunggu konfirmasi dan data-data dari tim akuisisi', daci: 'Revenue, Akuisisi', notes: '' },
+      { id: 2, process: 'Mengisi Google Form dari Third Party System (BookandLink)', daci: 'Revenue & Third Party System (BookandLink)', notes: 'Terdapat pada deskripsi group eCommerceloka dengan BookandLink' },
+      { id: 3, process: 'Mengirimkan email ke tim onboarding BookandLink', daci: 'Revenue & Third Party System (BookandLink)', notes: 'Menginformasikan untuk skema yang digunakan properti terkait (flat atau combase)' },
+      { id: 4, process: 'Mengupdate Room Type dan Rate Plan pada sistem', daci: 'Revenue', notes: 'Disesuaikan dengan go live form yang diberikan oleh tim business development' },
+      { id: 5, process: 'Menginformasikan ke tim onboarding jika setupan awal sistem sudah selesai dan bisa di lanjutkan untuk proses mapping', daci: 'Revenue & Akuisisi', notes: '' }
+    ]
+  },
+  {
+    id: 'add-subuser',
+    title: 'Add Sub-User',
+    definition: 'Membuat akses properti PIC agar bisa masuk ke sistem LokaEngine',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses pembuatan sub-user baru di properti',
+    steps: [
+      { id: 1, process: 'Menunggu email yang akan digunakan oleh properti', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Masuk ke sistem LokaEngine', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Masuk ke menu Account kemudian Sub-User', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Di isi details email properti dan di pilih untuk properti yang bisa di akses', daci: 'Revenue', notes: '' },
+      { id: 5, process: 'Di pilih untuk akses apa saja yang akan dibuka', daci: 'Revenue', notes: 'Dimakesure ke properti untuk aksesnya akan master atau khusus staff saja' },
+      { id: 6, process: 'Menginformasikan ke properti untuk details aksesnya', daci: 'Revenue', notes: 'Diinformasikan untuk mengubah password' }
+    ]
+  },
+  {
+    id: 'create-promo-booking',
+    title: 'Create Promotion on Booking.com',
+    definition: 'Membuat promosi di Booking.com',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses pembuatan promosi di Booking.com',
+    steps: [
+      { id: 1, process: 'Masuk ke extranet Booking.com', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Masuk ke menu Promotions => Choose New Promotions', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Create untuk Last Minute, Hot Deals dan Early Bird Promotions', daci: 'Revenue', notes: 'Silahkan di sesuaikan jika akan memodify default promotions saat ini (tnc applied)' },
+      { id: 4, process: 'Cek pada public page', daci: 'Revenue', notes: 'Cek apakah sudah sesuai untuk promotions yang di setup' }
+    ]
+  },
+  {
+    id: 'update-ibe',
+    title: 'Update IBE LokaEngine',
+    definition: 'Update IBE Section',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses pembaharuan IBE',
+    steps: [
+      { id: 1, process: 'Login to Lokaengine', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Booking engine - Dashboard – see your page (coba lihat dulu)', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Go to Setting (Property, Room, Booking policy harus di isi semua)', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Go to Booking Engine Setup (Xendit key, Banner, Gallery, Hot Deals)', daci: 'Revenue', notes: '' },
+      { id: 5, process: 'Mapping to Google Hotel', daci: 'Revenue', notes: '' }
+    ]
+  },
+  {
+    id: 'check-demand',
+    title: 'Check Demands on Booking.com',
+    definition: 'Review Demands and Competitor Property on OTA',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses Pengecekan Demand Property',
+    steps: [
+      { id: 1, process: 'Masuk ke extranet Booking.com', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Buka Menu Analytics', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Pilih sub menu Demand untuk area', daci: 'Revenue', notes: 'Terdapat data yang sudah disuguhkan oleh booking.com untuk diberikan kepada property' },
+      { id: 4, process: 'Analize and Summarize all the data', daci: 'Revenue', notes: '' },
+      { id: 5, process: 'Present to Property Client', daci: 'Revenue', notes: '' }
+    ]
+  },
+  {
+    id: 'join-campaign',
+    title: 'Join Campaign on Booking.com',
+    definition: 'Joining Campaign on Booking.com',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses Join Campaign on Booking.com',
+    steps: [
+      { id: 1, process: 'Masuk ke extranet Booking.com', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Buka menu Promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Pilih sub menu Campaign', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Pilih Campaign yang akan di joinkan', daci: 'Revenue', notes: 'Sesuaikan persentase campaign dengan harga yg diberikan oleh property client' },
+      { id: 5, process: 'Setelah Join, Pastikan campaign berjalan sesuai kalkulasi pada front page', daci: 'Revenue', notes: 'Check agar harga tidak disparity terlalu besar (max 5%)' }
+    ]
+  },
+  {
+    id: 'create-promo-agoda',
+    title: 'Creating Promotion on AGODA',
+    definition: 'Creating promotion on AGODA',
+    subjects: ['Revenue'],
+    policy: 'This was created as a standard operating procedure on creating promotion in AGODA',
+    steps: [
+      { id: 1, process: 'Log-in into YCS (Extranet)', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Go to promotion tab and choose new promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Create for Last Minute, Hot Deals dan Early Bird Promotions', daci: 'Revenue', notes: 'Please adjust if you want to modify the current default promotions (TnC applied)' },
+      { id: 4, process: 'Check on Frontpage site www.agoda.com', daci: 'Revenue', notes: 'Check if the promotion already applied and suitable based on your setting' }
+    ]
+  },
+  {
+    id: 'create-promo-expedia',
+    title: 'Creating Promotion on Expedia',
+    definition: 'Creating promotion on Expedia',
+    subjects: ['Revenue'],
+    policy: 'This was created as a standard operating procedure on creating promotion in Expedia',
+    steps: [
+      { id: 1, process: 'Log-in into expediapartnercentral EPC', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Go to marketing tab, choose promotion tab and choose create a promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Create for Last Minute, Hot Deals dan Early Bird Promotions', daci: 'Revenue', notes: 'Please adjust if you want to modify the current default promotions (TnC applied)' },
+      { id: 4, process: 'Check on Frontpage site www.expedia.co.id', daci: 'Revenue', notes: 'Check if the promotion already applied and suitable based on your setting' }
+    ]
+  },
+  {
+    id: 'create-promo-tiket',
+    title: 'Creating Promotion on Tiket.com',
+    definition: 'Creating promotion on Tiket.com',
+    subjects: ['Revenue'],
+    policy: 'This was created as a standard operating procedure on creating promotion in Tiket.com',
+    steps: [
+      { id: 1, process: 'Log-in into tix.tiket.com', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Go to promotion and campaign tab, choose your promotion and choose add promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Create for Last Minute, Hot Deals dan Early Bird Promotions', daci: 'Revenue', notes: 'Please adjust if you want to modify the current default promotions (TnC applied)' },
+      { id: 4, process: 'Check on Frontpage site www.tiket.com', daci: 'Revenue', notes: 'Check if the promotion already applied and suitable based on your setting' }
+    ]
+  },
+  {
+    id: 'create-promo-trip',
+    title: 'Creating Promotion on Trip.com',
+    definition: 'Creating promotion on Trip.com',
+    subjects: ['Revenue'],
+    policy: 'This was created as a standard operating procedure on creating promotion in Trip.com',
+    steps: [
+      { id: 1, process: 'Log-in into ebooking.ctrip.com', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Go to promotion tab & choose add promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Create for Last Minute, Hot Deals dan Early Bird Promotions', daci: 'Revenue', notes: 'Please adjust if you want to modify the current default promotions (TnC applied)' },
+      { id: 4, process: 'Check on Frontpage site www.trip.com', daci: 'Revenue', notes: 'Check if the promotion already applied and suitable based on your setting' }
+    ]
+  },
+  {
+    id: 'create-promo-traveloka',
+    title: 'Creating Promotion on Traveloka',
+    definition: 'Creating promotion on Traveloka',
+    subjects: ['Revenue'],
+    policy: 'This was created as a standard operating procedure on creating promotion in Traveloka',
+    steps: [
+      { id: 1, process: 'Log-in into tera.traveloka.com', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Go to Room Management tab, choose promotion and choose create promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Create for Last Minute, Hot Deals dan Early Bird Promotions', daci: 'Revenue', notes: 'Please adjust if you want to modify the current default promotions (TnC applied)' },
+      { id: 4, process: 'Check on Frontpage site www.traveloka.com', daci: 'Revenue', notes: 'Check if the promotion already applied and suitable based on your setting' }
+    ]
+  },
+  {
+    id: 'join-campaign-expedia',
+    title: 'Join Campaign on Expedia',
+    definition: 'Joining Campaign on Expedia',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses Join Campaign on Expedia',
+    steps: [
+      { id: 1, process: 'Masuk ke extranet Expedia', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Buka menu Marketing', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Pilih sub menu Campaign', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Pilih Campaign yg akan di joinkan', daci: 'Revenue', notes: 'Sesuaikan persentase campaign dengan harga yg di berikan oleh property client. Bisa di setup dengan rate margin apabila diperlukan' },
+      { id: 5, process: 'Setelah Join, Pastikan campaign berjalan sesuai kalkulasi pada front page Expedia', daci: 'Revenue', notes: 'Check agar harga tidak disparity terlalu besar (max 5%)' }
+    ]
+  },
+  {
+    id: 'join-campaign-trip',
+    title: 'Join Campaign on Ctrip',
+    definition: 'Joining Campaign on Ctrip',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses Join Campaign on Ctrip',
+    steps: [
+      { id: 1, process: 'Masuk ke extranet Ctrip', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Buka menu Promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Klik add new promotion', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Pilih Campaign yg akan di joinkan', daci: 'Revenue', notes: 'Sesuaikan persentase campaign dengan harga yg di berikan oleh property client. Bisa di setup dengan rate margin apabila diperlukan' },
+      { id: 5, process: 'Setelah Join, Pastikan campaign berjalan sesuai kalkulasi pada front page Ctrip', daci: 'Revenue', notes: 'Check agar harga tidak disparity terlalu besar (max 5%)' }
+    ]
+  },
+  {
+    id: 'join-campaign-traveloka',
+    title: 'Join Campaign on Traveloka',
+    definition: 'Joining Campaign on Traveloka',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses Join Campaign on Traveloka',
+    steps: [
+      { id: 1, process: 'Masuk ke extranet Traveloka', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Buka menu Promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Klik Create Promotion', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Pilih Campaign yg akan di joinkan', daci: 'Revenue', notes: 'Sesuaikan persentase campaign dengan harga yg di berikan oleh property client. Bisa di setup dengan rate margin apabila diperlukan' },
+      { id: 5, process: 'Setelah Join, Pastikan campaign berjalan sesuai kalkulasi pada front page Traveloka', daci: 'Revenue', notes: 'Check agar harga tidak disparity terlalu besar (max 5%)' }
+    ]
+  },
+  {
+    id: 'join-campaign-tiket',
+    title: 'Join Campaign on Tiket.com',
+    definition: 'Joining Campaign on Tiket.com',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses Join Campaign on Tiket.com',
+    steps: [
+      { id: 1, process: 'Masuk ke extranet Tiket.com', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Buka menu Promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Klik Menu Campaign', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Pilih Campaign yg akan di joinkan', daci: 'Revenue', notes: 'Sesuaikan persentase campaign dengan harga yg di berikan oleh property client. Bisa di setup dengan rate margin apabila diperlukan' },
+      { id: 5, process: 'Setelah Join, Pastikan campaign berjalan sesuai kalkulasi pada front page Tiket.com', daci: 'Revenue', notes: 'Check agar harga tidak disparity terlalu besar (max 5%)' }
+    ]
+  },
+  {
+    id: 'join-campaign-agoda',
+    title: 'Join Campaign on Agoda',
+    definition: 'Joining Campaign on Agoda',
+    subjects: ['Revenue'],
+    policy: 'Kebijakan ini dimaksudkan untuk menstandarisasi proses Join Campaign on Agoda',
+    steps: [
+      { id: 1, process: 'Masuk ke extranet Agoda', daci: 'Revenue', notes: '' },
+      { id: 2, process: 'Buka menu Promotion', daci: 'Revenue', notes: '' },
+      { id: 3, process: 'Klik Menu Choose New Promotion', daci: 'Revenue', notes: '' },
+      { id: 4, process: 'Pilih Campaign yg akan di joinkan', daci: 'Revenue', notes: 'Sesuaikan persentase campaign dengan harga yg di berikan oleh property client. Bisa di setup dengan rate margin apabila diperlukan' },
+      { id: 5, process: 'Setelah Join, Pastikan campaign berjalan sesuai kalkulasi pada front page Agoda', daci: 'Revenue', notes: 'Check agar harga tidak disparity terlalu besar (max 5%)' }
+    ]
+  }
+];
+
+const SOPView: React.FC<{ 
+  data: any[], 
+  setData: (val: any[]) => void, 
+  activeSopId: string | null, 
+  setActiveSopId: (val: string | null) => void 
+}> = ({ data, setData, activeSopId, setActiveSopId }) => {
+  const [isEditMode, setIsEditMode] = useState(false);
+  const activeSop = data.find(s => s.id === activeSopId) || data[0];
+
+  const handleUpdateSop = (updatedSop: any) => {
+    setData(data.map(s => s.id === updatedSop.id ? updatedSop : s));
+  };
+
+  const handleAddStep = () => {
+    if (!activeSop) return;
+    const newStep = { id: Date.now(), process: 'New Step', daci: 'Revenue', notes: '' };
+    handleUpdateSop({ ...activeSop, steps: [...activeSop.steps, newStep] });
+  };
+
+  const handleRemoveStep = (stepId: number) => {
+    if (!activeSop) return;
+    handleUpdateSop({ ...activeSop, steps: activeSop.steps.filter((s: any) => s.id !== stepId) });
+  };
+
+  const handleFieldChange = (stepId: number, field: string, value: string) => {
+    const updatedSteps = activeSop.steps.map((s: any) => s.id === stepId ? { ...s, [field]: value } : s);
+    handleUpdateSop({ ...activeSop, steps: updatedSteps });
+  };
+
+  return (
+    <div className="p-8 space-y-8 animate-fade-in custom-scrollbar overflow-y-auto h-full pb-32">
+      <div className="flex flex-col lg:flex-row gap-8">
+        {/* Sidebar SOP List */}
+        <aside className="w-full lg:w-80 space-y-4">
+          <div className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm space-y-4">
+            <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest px-2">SOP Catalogue</h3>
+            <div className="space-y-1">
+              {data.map(sop => (
+                <button 
+                  key={sop.id} 
+                  onClick={() => { setActiveSopId(sop.id); setIsEditMode(false); }}
+                  className={`w-full text-left px-4 py-3 rounded-2xl text-[11px] font-black uppercase tracking-tight transition-all border ${
+                    activeSopId === sop.id || (!activeSopId && data[0].id === sop.id)
+                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg shadow-indigo-100'
+                    : 'bg-white border-transparent text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {sop.title}
+                </button>
+              ))}
+            </div>
+            <button 
+              onClick={() => {
+                const title = prompt("SOP Title:");
+                if (title) {
+                  const newSop = { id: `sop-${Date.now()}`, title, definition: '', subjects: ['Revenue'], policy: '', steps: [] };
+                  setData([...data, newSop]);
+                  setActiveSopId(newSop.id);
+                }
+              }}
+              className="w-full py-3 bg-slate-50 text-slate-400 hover:text-indigo-600 rounded-2xl border border-dashed border-slate-200 transition-all flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-[0.2em]"
+            >
+              <Plus size={14}/> Add New SOP
+            </button>
+          </div>
+        </aside>
+
+        {/* SOP Content */}
+        <div className="flex-1 space-y-8">
+          {activeSop && (
+            <>
+              {/* Header */}
+              <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm relative overflow-hidden">
+                <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-50/30 rounded-full blur-3xl -mr-32 -mt-32"></div>
+                <div className="relative z-10 space-y-6">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-4">
+                      <div className="w-14 h-14 bg-indigo-600 rounded-3xl flex items-center justify-center text-white shadow-xl rotate-3">
+                        <ClipboardList size={28}/>
+                      </div>
+                      <div>
+                        {isEditMode ? (
+                          <input 
+                            type="text" 
+                            value={activeSop.title} 
+                            onChange={(e) => handleUpdateSop({ ...activeSop, title: e.target.value })}
+                            className="text-2xl font-black text-slate-800 tracking-tight bg-slate-50 border-none rounded-xl px-4 py-1 focus:ring-2 focus:ring-indigo-500 outline-none w-full"
+                          />
+                        ) : (
+                          <h2 className="text-2xl font-black text-slate-800 tracking-tight">{activeSop.title}</h2>
+                        )}
+                        <p className="text-[10px] font-black text-indigo-500 uppercase tracking-widest mt-1">Standard Operating Procedure</p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                       <button 
+                        onClick={() => setIsEditMode(!isEditMode)}
+                        className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                          isEditMode ? 'bg-indigo-600 text-white shadow-lg' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                        }`}
+                      >
+                        {isEditMode ? <div className="flex items-center gap-2"><Check size={14}/> Save Changes</div> : <div className="flex items-center gap-2"><Edit size={14}/> Edit SOP</div>}
+                      </button>
+                      <button 
+                        onClick={() => {
+                          if (confirm("Delete this SOP?")) {
+                            setData(data.filter(s => s.id !== activeSop.id));
+                            setActiveSopId(null);
+                          }
+                        }}
+                        className="p-2 bg-rose-50 text-rose-500 hover:bg-rose-100 rounded-xl transition-all"
+                      >
+                        <Trash2 size={18}/>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-4">
+                    <div className="p-6 bg-slate-50/50 rounded-3xl border border-slate-100">
+                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Definition</h4>
+                      {isEditMode ? (
+                        <textarea 
+                          value={activeSop.definition} 
+                          onChange={(e) => handleUpdateSop({ ...activeSop, definition: e.target.value })}
+                          className="w-full bg-white border-none rounded-xl p-3 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-20"
+                        />
+                      ) : (
+                        <p className="text-xs font-bold text-slate-600 leading-relaxed">{activeSop.definition}</p>
+                      )}
+                    </div>
+                    <div className="p-6 bg-slate-50/50 rounded-3xl border border-slate-100">
+                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Subjects</h4>
+                      <div className="flex flex-wrap gap-2">
+                         {isEditMode ? (
+                           <input 
+                             type="text" 
+                             value={activeSop.subjects.join(', ')} 
+                             onChange={(e) => handleUpdateSop({ ...activeSop, subjects: e.target.value.split(',').map(s => s.trim()) })}
+                             className="w-full bg-white border-none rounded-xl p-3 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                             placeholder="Subject 1, Subject 2..."
+                           />
+                         ) : (
+                           activeSop.subjects.map((sub: string, i: number) => (
+                             <span key={i} className="px-3 py-1.5 bg-indigo-50 text-indigo-600 text-[9px] font-black uppercase rounded-lg border border-indigo-100">{sub}</span>
+                           ))
+                         )}
+                      </div>
+                    </div>
+                    <div className="p-6 bg-slate-50/50 rounded-3xl border border-slate-100 flex flex-col justify-center">
+                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Global Policy</h4>
+                      {isEditMode ? (
+                        <textarea 
+                          value={activeSop.policy} 
+                          onChange={(e) => handleUpdateSop({ ...activeSop, policy: e.target.value })}
+                          className="w-full bg-white border-none rounded-xl p-3 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-20"
+                        />
+                      ) : (
+                        <p className="text-[10px] font-bold text-slate-400 italic leading-snug">"{activeSop.policy}"</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Workflow visualization */}
+              <div className="space-y-12 pl-12">
+                 <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em] pl-4">Workflow Roadmap</h3>
+                 <div className="space-y-0">
+                   {activeSop.steps.map((step: any, index: number) => (
+                     <div key={step.id} className="relative group">
+                        {/* vertical line */}
+                        {index !== activeSop.steps.length - 1 && (
+                          <div className="absolute left-[31px] top-12 bottom-0 w-1 bg-slate-100 rounded-full group-hover:bg-indigo-100 transition-all"></div>
+                        )}
+                        
+                        <div className="flex gap-8 items-start mb-12 relative z-10">
+                          {/* Dot / Number */}
+                          <div className="w-16 h-16 bg-white border-4 border-slate-50 rounded-full flex items-center justify-center text-slate-300 font-black text-xl shadow-sm shrink-0 group-hover:border-indigo-50 group-hover:text-indigo-600 transition-all">
+                            {index + 1}
+                          </div>
+                          
+                          {/* Content Card */}
+                          <div className="flex-1 bg-white p-8 rounded-[36px] border border-slate-100 shadow-sm group-hover:shadow-xl group-hover:border-indigo-100/50 transition-all flex flex-col md:flex-row gap-6 relative">
+                             <div className="flex-1 space-y-4">
+                               <div className="flex items-center gap-2">
+                                  <div className="px-3 py-1 bg-indigo-50 text-indigo-600 text-[8px] font-black uppercase rounded-full tracking-tighter">DACI: {step.daci}</div>
+                               </div>
+                               {isEditMode ? (
+                                 <div className="space-y-4">
+                                   <textarea 
+                                      value={step.process} 
+                                      onChange={(e) => handleFieldChange(step.id, 'process', e.target.value)}
+                                      className="w-full bg-slate-50 border-none rounded-2xl p-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-24"
+                                      placeholder="Process / Activity"
+                                   />
+                                   <div className="grid grid-cols-2 gap-4">
+                                      <input 
+                                        type="text" 
+                                        value={step.daci} 
+                                        onChange={(e) => handleFieldChange(step.id, 'daci', e.target.value)}
+                                        className="w-full bg-slate-50 border-none rounded-2xl p-4 text-[10px] font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                                        placeholder="DACI / Responsible"
+                                      />
+                                      <input 
+                                        type="text" 
+                                        value={step.notes} 
+                                        onChange={(e) => handleFieldChange(step.id, 'notes', e.target.value)}
+                                        className="w-full bg-slate-50 border-none rounded-2xl p-4 text-[10px] font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                                        placeholder="Notes / Tips"
+                                      />
+                                   </div>
+                                 </div>
+                               ) : (
+                                 <p className="text-sm font-bold text-slate-700 leading-relaxed">{step.process}</p>
+                               )}
+                               {step.notes && !isEditMode && (
+                                 <div className="flex gap-2 p-3 bg-amber-50/50 border border-amber-100 rounded-2xl">
+                                    <Info size={14} className="text-amber-500 shrink-0 mt-0.5"/>
+                                    <p className="text-[10px] font-bold text-amber-700/80 leading-snug">{step.notes}</p>
+                                 </div>
+                               )}
+                             </div>
+                             {isEditMode && (
+                               <button 
+                                 onClick={() => handleRemoveStep(step.id)}
+                                 className="absolute -top-3 -right-3 w-8 h-8 bg-rose-500 text-white rounded-full flex items-center justify-center shadow-lg hover:bg-rose-600 transition-all scale-0 group-hover:scale-100"
+                               >
+                                 <Trash2 size={16}/>
+                               </button>
+                             )}
+                          </div>
+                        </div>
+                     </div>
+                   ))}
+
+                   {isEditMode && (
+                      <button 
+                        onClick={handleAddStep}
+                        className="w-full py-8 border-4 border-dashed border-slate-100 rounded-[48px] text-slate-300 hover:text-indigo-500 hover:border-indigo-100 transition-all flex flex-col items-center justify-center gap-3 bg-white/50"
+                      >
+                        <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center group-hover:bg-indigo-50 transition-all">
+                          <Plus size={24}/>
+                        </div>
+                        <span className="text-xs font-black uppercase tracking-[0.2em]">Add Workflow Step</span>
+                      </button>
+                   )}
+                 </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+const DashboardView: React.FC<{ forecastData: ForecastDay[], insight?: string, onGenerateInsight?: () => void, isLoading?: boolean, marketIntel?: string, onGenerateIntel?: () => void, isIntelLoading?: boolean }> = ({ forecastData, insight, onGenerateInsight, isLoading, marketIntel, onGenerateIntel, isIntelLoading }) => {
   const avgOcc = forecastData.reduce((acc, curr) => acc + curr.occupancy, 0) / forecastData.length;
   const avgAdr = forecastData.reduce((acc, curr) => acc + curr.adr, 0) / forecastData.length;
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <KPICard title="Average Occupancy" value={`${avgOcc.toFixed(1)}%`} subtext="+4.2% vs Last Month" trend="up" icon={Activity} colorClass="bg-indigo-500" />
-        <KPICard title="Average ADR" value={`Rp ${avgAdr.toLocaleString(undefined, {maximumFractionDigits: 0})}`} subtext="-2.1% vs Last Month" trend="down" icon={DollarSign} colorClass="bg-emerald-500" />
-        <KPICard title="RevPAR" value={`Rp ${(avgAdr * (avgOcc/100)).toLocaleString(undefined, {maximumFractionDigits: 0})}`} subtext="+1.5% vs Last Month" trend="up" icon={TrendingUp} colorClass="bg-purple-500" />
+        <KPICard title="Average ADR" value={`Rp ${(avgAdr || 0).toLocaleString(undefined, {maximumFractionDigits: 0})}`} subtext="-2.1% vs Last Month" trend="down" icon={DollarSign} colorClass="bg-emerald-500" />
+        <KPICard title="RevPAR" value={`Rp ${((avgAdr || 0) * ((avgOcc || 0)/100)).toLocaleString(undefined, {maximumFractionDigits: 0})}`} subtext="+1.5% vs Last Month" trend="up" icon={TrendingUp} colorClass="bg-purple-500" />
         <KPICard title="Market Share" value="24.5%" subtext="Rank #2 in Set" trend="up" icon={Target} colorClass="bg-rose-500" />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <Card title="Occupancy Forecast" className="lg:col-span-2"><div className="h-80 mt-4"><ResponsiveContainer width="100%" height="100%"><AreaChart data={forecastData}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/><XAxis dataKey="date" tick={{fontSize: 10}} /><YAxis tick={{fontSize: 10}} /><Tooltip /><Area type="monotone" dataKey="occupancy" stroke="#6366f1" fill="#6366f1" fillOpacity={0.1} name="Occ %" /></AreaChart></ResponsiveContainer></div></Card>
-        <Card title="Quick Actions"><div className="space-y-3 mt-2"><button className="w-full p-4 bg-indigo-50 text-indigo-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-indigo-100 transition-all"><span>Run Smart Audit</span><Sparkles size={16}/></button><button className="w-full p-4 bg-slate-50 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-slate-100 transition-all"><span>Update ADR Floor</span><TrendingUp size={16}/></button><button className="w-full p-4 bg-slate-50 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-slate-100 transition-all"><span>Generate PDF Report</span><FileText size={16}/></button></div></Card>
+        <div className="lg:col-span-2 space-y-6">
+          <Card title="Occupancy Forecast"><div className="h-80 mt-4"><ResponsiveContainer width="100%" height="100%"><AreaChart data={forecastData}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/><XAxis dataKey="date" tick={{fontSize: 10}} /><YAxis tick={{fontSize: 10}} /><Tooltip /><Area type="monotone" dataKey="occupancy" stroke="#6366f1" fill="#6366f1" fillOpacity={0.1} name="Occ %" /></AreaChart></ResponsiveContainer></div></Card>
+          <Card title="Market Intelligence" action={<button onClick={onGenerateIntel} disabled={isIntelLoading} className="text-[10px] font-black text-indigo-600 uppercase flex items-center gap-1 hover:underline disabled:opacity-50">{isIntelLoading ? <Loader size={12} className="animate-spin"/> : <RefreshCw size={12}/>} Update</button>}>
+            {marketIntel ? (
+              <div className="p-6 bg-slate-900 text-slate-300 rounded-[32px] text-xs leading-relaxed font-medium animate-fade-in border border-slate-800 shadow-2xl">
+                <div className="flex items-center gap-2 mb-4 text-indigo-400">
+                  <Globe size={16}/>
+                  <span className="font-black uppercase tracking-widest text-[10px]">AI Market Feed</span>
+                </div>
+                <div className="whitespace-pre-line">{marketIntel}</div>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center py-10 text-slate-300">
+                <Globe size={32} className="mb-2 opacity-20"/>
+                <p className="text-[10px] font-black uppercase tracking-widest mb-4">No market data</p>
+                <button onClick={onGenerateIntel} className="px-4 py-2 bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg">Fetch Intel</button>
+              </div>
+            )}
+          </Card>
+        </div>
+        <div className="space-y-6">
+          <Card title="AI Strategic Insight" action={<button onClick={onGenerateInsight} disabled={isLoading} className="text-[10px] font-black text-indigo-600 uppercase flex items-center gap-1 hover:underline disabled:opacity-50">{isLoading ? <Loader size={12} className="animate-spin"/> : <RefreshCw size={12}/>} Refresh</button>}>
+            {insight ? (
+              <div className="p-4 bg-indigo-50/50 rounded-2xl border border-indigo-100 text-xs text-slate-700 leading-relaxed font-medium animate-fade-in whitespace-pre-line">
+                {insight}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center py-10 text-slate-300">
+                <Sparkles size={32} className="mb-2 opacity-20"/>
+                <p className="text-[10px] font-black uppercase tracking-widest mb-4">No insights generated</p>
+                <button onClick={onGenerateInsight} className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-indigo-100">Generate Insight</button>
+              </div>
+            )}
+          </Card>
+          <Card title="Quick Actions"><div className="space-y-3 mt-2"><button className="w-full p-4 bg-indigo-50 text-indigo-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-indigo-100 transition-all"><span>Run Smart Audit</span><Sparkles size={16}/></button><button className="w-full p-4 bg-slate-50 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-slate-100 transition-all"><span>Update ADR Floor</span><TrendingUp size={16}/></button><button className="w-full p-4 bg-slate-50 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-slate-100 transition-all"><span>Generate PDF Report</span><FileText size={16}/></button></div></Card>
+        </div>
       </div>
     </div>
   );
 };
 
-const CompetitorView: React.FC<{ competitors: Competitor[]; forecastData: ForecastDay[] }> = ({ competitors, forecastData }) => (
-  <div className="space-y-6 animate-fade-in">
+const CompetitorView: React.FC<{ 
+  competitors: Competitor[], 
+  forecastData: ForecastDay[], 
+  analysis?: string, 
+  onGenerateAnalysis?: () => void, 
+  isLoading?: boolean,
+  onManage: () => void,
+  onEdit: (c: Competitor) => void,
+  onDelete: (id: number) => void,
+  myPrice: number,
+  onSyncPrices?: () => void,
+  isSyncing?: boolean
+}> = ({ competitors, forecastData, analysis, onGenerateAnalysis, isLoading, onManage, onEdit, onDelete, myPrice, onSyncPrices, isSyncing }) => {
+  const avgCompPrice = competitors.length > 0 
+    ? competitors.reduce((acc, c) => acc + (c.price || 0), 0) / competitors.length 
+    : 0;
+  const priceIndex = avgCompPrice > 0 ? (myPrice / avgCompPrice) * 100 : 100;
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+    <div className="flex justify-between items-center bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm">
+      <div>
+        <h3 className="text-xl font-black text-slate-800">Competitor Intelligence</h3>
+        <p className="text-slate-400 text-xs font-bold uppercase tracking-widest">Real-time market rate monitoring & parity analysis</p>
+      </div>
+      <div className="flex gap-3">
+        <button 
+          onClick={onSyncPrices}
+          disabled={isSyncing}
+          className="px-6 py-3 bg-indigo-50 text-indigo-600 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center gap-2 hover:bg-indigo-100 transition-all disabled:opacity-50"
+        >
+          {isSyncing ? <Loader size={16} className="animate-spin"/> : <RefreshCw size={16}/>} 
+          {isSyncing ? 'Syncing...' : 'Sync Prices'}
+        </button>
+        <button 
+          onClick={onManage}
+          className="px-6 py-3 bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center gap-2 shadow-lg hover:bg-slate-800 transition-all"
+        >
+          <Plus size={16}/> Add Competitor
+        </button>
+      </div>
+    </div>
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-      <Card title="Price Positioning" className="lg:col-span-2"><div className="h-80 mt-4"><ResponsiveContainer width="100%" height="100%"><ComposedChart data={forecastData.slice(0, 14)}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/><XAxis dataKey="date" /><YAxis tick={{fontSize: 10}} /><Tooltip /><Legend /><Bar dataKey="ourPrice" fill="#6366f1" name="Our Rate" radius={[4, 4, 0, 0]} /><Line type="monotone" dataKey="competitorPrice" stroke="#f43f5e" name="Market Avg" strokeWidth={2} /></ComposedChart></ResponsiveContainer></div></Card>
-      <div className="space-y-4"><h3 className="font-black text-slate-800 uppercase text-xs tracking-widest">Comp Set Overview</h3>{competitors.map(c => (<div key={c.id} className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center justify-between hover:border-indigo-100 transition-all"><div><h4 className="font-black text-slate-800 text-sm">{c.name}</h4><div className="flex items-center gap-2 mt-1"><span className="text-yellow-400 text-xs">★ {c.rating}</span><span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${c.parity === 'Higher' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>{c.parity}</span></div></div><div className="text-right"><p className="text-sm font-black text-slate-800">Rp {c.price.toLocaleString()}</p>{c.url && <a href={c.url} target="_blank" rel="noreferrer" className="text-[10px] font-bold text-indigo-600 hover:underline flex items-center justify-end gap-1">Booking <ExternalLink size={8}/></a>}</div></div>))}</div>
+      <div className="lg:col-span-2 space-y-6">
+        <Card title="Price Positioning">
+          <div className="h-80 mt-4">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart 
+                data={[
+                  { name: 'Our Property', price: myPrice, isOur: true },
+                  ...competitors.map(c => ({ name: c.name, price: c.price || 0, isOur: false }))
+                ]}
+                margin={{ top: 20, right: 30, left: 20, bottom: 60 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/>
+                <XAxis 
+                  dataKey="name" 
+                  angle={-45} 
+                  textAnchor="end" 
+                  interval={0} 
+                  height={60}
+                  tick={{ fontSize: 10, fontWeight: 'bold' }}
+                />
+                <YAxis tick={{ fontSize: 10 }} />
+                <Tooltip 
+                  formatter={(value: number) => [`Rp ${value.toLocaleString()}`, 'Price']}
+                  contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
+                />
+                <Bar dataKey="price" radius={[8, 8, 0, 0]}>
+                  {[
+                    { name: 'Our Property', price: myPrice, isOur: true },
+                    ...competitors.map(c => ({ name: c.name, price: c.price || 0, isOur: false }))
+                  ].map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={entry.isOur ? '#6366f1' : '#f43f5e'} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+        <div className="space-y-4">
+          <h3 className="font-black text-slate-800 uppercase text-xs tracking-widest">Comp Set Overview</h3>
+          {competitors.map(c => (
+            <div key={c.id} className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center justify-between hover:border-indigo-100 transition-all group">
+              <div className="flex items-center gap-4">
+                <div className="flex flex-col gap-1">
+                  <button onClick={() => onEdit(c)} className="text-slate-400 hover:text-indigo-600 transition-colors"><Settings size={14}/></button>
+                  <button onClick={() => onDelete(c.id)} className="text-slate-400 hover:text-rose-600 transition-colors"><X size={14}/></button>
+                </div>
+                <div>
+                  <h4 className="font-black text-slate-800 text-sm">{c.name}</h4>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className="text-yellow-400 text-xs">★ {c.rating}</span>
+                    {(() => {
+                      const parity = (c.price || 0) > myPrice ? 'Higher' : (c.price || 0) < myPrice ? 'Lower' : 'Parity';
+                      return (
+                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${parity === 'Higher' ? 'bg-rose-100 text-rose-700' : parity === 'Lower' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>{parity}</span>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
+              <div className="text-right">
+                <p className="text-sm font-black text-slate-800">Rp {(c.price || 0).toLocaleString()}</p>
+                {c.url && <a href={c.url} target="_blank" rel="noreferrer" className="text-[10px] font-bold text-indigo-600 hover:underline flex items-center justify-end gap-1">Booking <ExternalLink size={8}/></a>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-6">
+        <Card title="AI Competitor Analysis" action={<button onClick={onGenerateAnalysis} disabled={isLoading} className="text-[10px] font-black text-indigo-600 uppercase flex items-center gap-1 hover:underline disabled:opacity-50">{isLoading ? <Loader size={12} className="animate-spin"/> : <RefreshCw size={12}/>} Analyze</button>}>
+          {analysis ? (
+            <div className="p-8 bg-white rounded-[32px] border border-slate-100 shadow-sm animate-fade-in">
+              <div className="flex items-center gap-2 mb-6 text-rose-500">
+                <ShieldAlert size={18}/>
+                <span className="font-black uppercase tracking-widest text-[10px]">AI Strategic Intelligence</span>
+              </div>
+              <div className="space-y-4 text-xs text-slate-600 leading-relaxed font-medium">
+                <ReactMarkdown 
+                  components={{
+                    p: ({children}) => <p className="mb-4 last:mb-0 leading-relaxed">{children}</p>,
+                    ul: ({children}) => <ul className="space-y-2 mb-4 list-disc pl-4">{children}</ul>,
+                    li: ({children}) => <li className="text-slate-600">{children}</li>,
+                    strong: ({children}) => <strong className="font-black text-slate-800">{children}</strong>,
+                    h1: ({children}) => <h1 className="text-lg font-black text-slate-900 mb-4">{children}</h1>,
+                    h2: ({children}) => <h2 className="text-sm font-black text-slate-800 mb-3 uppercase tracking-wider">{children}</h2>,
+                    h3: ({children}) => <h3 className="text-xs font-black text-slate-800 mb-2 uppercase">{children}</h3>
+                  }}
+                >
+                  {analysis}
+                </ReactMarkdown>
+              </div>
+              <div className="mt-6 pt-6 border-t border-slate-50 flex items-center justify-between">
+                <p className="text-[8px] font-black text-slate-400 uppercase tracking-[0.2em]">Generated by RevMax Intelligence AI</p>
+                <div className="flex gap-2">
+                  <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></div>
+                  <span className="text-[8px] font-black text-emerald-500 uppercase">Live Analysis</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center py-10 text-slate-300">
+              <TrendingUp size={32} className="mb-2 opacity-20"/>
+              <p className="text-[10px] font-black uppercase tracking-widest mb-4">No analysis available</p>
+              <button onClick={onGenerateAnalysis} className="px-4 py-2 bg-rose-500 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-rose-100">Run Analysis</button>
+            </div>
+          )}
+        </Card>
+        <Card title="Market Positioning">
+          <div className="space-y-4 mt-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-600">Price Index</span>
+              <span className={`text-xs font-black ${priceIndex > 100 ? 'text-rose-500' : 'text-emerald-500'}`}>{priceIndex.toFixed(1)}</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+              <div className={`h-full ${priceIndex > 100 ? 'bg-rose-500' : 'bg-emerald-500'}`} style={{ width: `${Math.min(priceIndex, 120)}%` }}></div>
+            </div>
+            <p className="text-[10px] text-slate-400 font-medium italic">
+              {priceIndex > 100 
+                ? `Your price is ${(priceIndex - 100).toFixed(1)}% higher than market average.` 
+                : `Your price is ${(100 - priceIndex).toFixed(1)}% lower than market average.`}
+            </p>
+            <div className="pt-2 border-t border-slate-50">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-600">Market Avg</span>
+                <span className="text-xs font-black text-slate-800">Rp {Math.round(avgCompPrice).toLocaleString()}</span>
+              </div>
+            </div>
+          </div>
+        </Card>
+      </div>
+    </div>
+  </div>
+  );
+};
+
+const OTAAnalysisView: React.FC<{
+  analyses: OTAAnalysis[],
+  onAnalyze: () => void,
+  isLoading: boolean,
+  otaUrls: Record<string, string>,
+  setOtaUrls: React.Dispatch<React.SetStateAction<Record<string, string>>>,
+  onDelete: (id: string) => void
+}> = ({ analyses, onAnalyze, isLoading, otaUrls, setOtaUrls, onDelete }) => (
+  <div className="space-y-8 animate-fade-in">
+    <div className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm">
+      <div className="flex flex-col gap-6">
+        <div>
+          <h2 className="text-2xl font-black text-slate-800">OTA Multi-Platform Analysis</h2>
+          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Compare & Sync your OTA presence across channels</p>
+        </div>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {Object.keys(otaUrls).map(platform => (
+            <div key={platform} className="relative">
+              <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[10px] font-black uppercase text-indigo-500 bg-indigo-50 px-2 py-1 rounded-md">
+                {platform}
+              </div>
+              <input 
+                className="w-full pl-24 pr-4 py-4 bg-slate-50 border-2 border-transparent rounded-2xl outline-none focus:border-indigo-500 font-bold text-xs transition-all"
+                placeholder={`Paste ${platform} Link...`}
+                value={otaUrls[platform]}
+                onChange={(e) => setOtaUrls(prev => ({ ...prev, [platform]: e.target.value }))}
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="flex justify-end">
+          <button 
+            onClick={onAnalyze}
+            disabled={isLoading}
+            className="px-10 py-4 bg-indigo-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-lg shadow-indigo-100 hover:bg-indigo-700 transition-all disabled:opacity-50 flex items-center gap-2"
+          >
+            {isLoading ? <Loader size={16} className="animate-spin" /> : <Sparkles size={16} />}
+            {isLoading ? 'Run Multi-Channel Analysis' : 'Run Multi-Channel Analysis'}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div className="grid grid-cols-1 gap-8">
+      {analyses.length === 0 ? (
+        <div className="py-20 flex flex-col items-center justify-center text-slate-300">
+          <FileSearch size={64} className="mb-4 opacity-20" />
+          <p className="font-black uppercase tracking-widest text-sm">No Analysis History Yet</p>
+          <p className="text-xs font-bold mt-2">Enter OTA links above to start your first multi-channel audit.</p>
+        </div>
+      ) : (
+        analyses.map(analysis => (
+          <div key={analysis.id} className="bg-white rounded-[40px] border border-slate-100 shadow-sm overflow-hidden animate-fade-in">
+            <div className="p-8 border-b border-slate-50 flex justify-between items-center bg-slate-50/30">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 bg-indigo-100 rounded-2xl flex items-center justify-center text-indigo-600">
+                  <Layers size={24} />
+                </div>
+                <div>
+                  <h3 className="font-black text-slate-800">{analysis.propertyName}</h3>
+                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{analysis.analysisDate}</span>
+                </div>
+              </div>
+              <button onClick={() => onDelete(analysis.id)} className="p-3 text-slate-300 hover:text-rose-500 transition-colors">
+                <Trash2 size={20} />
+              </button>
+            </div>
+            
+            <div className="p-8 space-y-8">
+              {/* Comparison Summary Section */}
+              <div className="bg-rose-50/50 p-8 rounded-[32px] border border-rose-100">
+                <div className="flex items-center gap-2 text-rose-600 mb-4">
+                  <ShieldAlert size={20} />
+                  <h4 className="font-black text-sm uppercase tracking-widest">Disparity & Comparison Summary</h4>
+                </div>
+                <div className="text-xs font-bold leading-relaxed text-slate-700 whitespace-pre-line">
+                  {analysis.comparisonSummary}
+                </div>
+              </div>
+
+              {/* Individual Platform Analyses */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {analysis.platformAnalyses.map((plat, idx) => (
+                  <div key={idx} className="bg-slate-50 p-6 rounded-[32px] border border-slate-100 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="px-3 py-1 bg-indigo-600 text-white text-[10px] font-black uppercase rounded-lg">
+                        {plat.platform}
+                      </div>
+                      <a href={plat.url} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-indigo-600">
+                        <ExternalLink size={14} />
+                      </a>
+                    </div>
+                    
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <span className="text-[9px] font-black text-slate-400 uppercase">Content</span>
+                        <p className="text-[10px] font-medium text-slate-600 leading-tight">{plat.content}</p>
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[9px] font-black text-slate-400 uppercase">Visuals</span>
+                        <p className="text-[10px] font-medium text-slate-600 leading-tight">{plat.visuals}</p>
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[9px] font-black text-slate-400 uppercase">Facilities</span>
+                        <p className="text-[10px] font-medium text-slate-600 leading-tight">{plat.facilities}</p>
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[9px] font-black text-slate-400 uppercase">Description</span>
+                        <p className="text-[10px] font-medium text-slate-600 leading-tight">{plat.description}</p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Strategic Ideas Section */}
+              <div className="bg-indigo-600 p-8 rounded-[32px] text-white">
+                <div className="flex items-center gap-2 mb-4">
+                  <Sparkles size={20} />
+                  <h4 className="font-black text-sm uppercase tracking-widest">Strategic Improvement Ideas</h4>
+                </div>
+                <div className="text-xs font-medium leading-relaxed opacity-90 whitespace-pre-line">
+                  {analysis.strategicIdeas}
+                </div>
+              </div>
+            </div>
+          </div>
+        ))
+      )}
     </div>
   </div>
 );
 
-const EventsView: React.FC<{ eventsData: EventData[] }> = ({ eventsData }) => (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-fade-in">{eventsData.map(evt => (<div key={evt.id} className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm"><div className="flex justify-between mb-4"><span className="text-[10px] font-black text-indigo-600 uppercase tracking-widest">{evt.category}</span><Badge type={evt.impact} text={evt.impact} /></div><h3 className="font-black text-slate-800 text-lg">{evt.name}</h3><p className="text-xs text-slate-400 mb-4 font-bold flex items-center gap-1"><Calendar size={12}/> {new Date(evt.date).toDateString()}</p><p className="text-sm text-slate-500 leading-relaxed">{evt.description}</p></div>))}</div>
-);
+const EventsView: React.FC<{ 
+  eventsData: EventData[], 
+  selectedArea: string, 
+  onAreaChange: (area: string) => void, 
+  onFetch: () => void, 
+  isLoading: boolean 
+}> = ({ eventsData, selectedArea, onAreaChange, onFetch, isLoading }) => {
+  const areas = ['Bali', 'Jakarta', 'Surabaya', 'Yogyakarta', 'Bandung', 'Medan', 'Lombok'];
+  const today = new Date();
 
-const ForecastView: React.FC<{ forecastData: ForecastDay[] }> = ({ forecastData }) => (
-    <div className="space-y-6 animate-fade-in"><Card title="Revenue & Demand Projection"><div className="h-96 w-full mt-4"><ResponsiveContainer width="100%" height="100%"><AreaChart data={forecastData}><defs><linearGradient id="colorOcc" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8884d8" stopOpacity={0.8}/><stop offset="95%" stopColor="#8884d8" stopOpacity={0}/></linearGradient></defs><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/><XAxis dataKey="date" tick={{fontSize: 10}} /><YAxis tick={{fontSize: 10}} /><Tooltip /><Area type="monotone" dataKey="occupancy" stroke="#8884d8" fillOpacity={1} fill="url(#colorOcc)" name="Occupancy %" /><Line type="monotone" dataKey="pickup" stroke="#ff7300" strokeWidth={2} name="Daily Pickup" /></AreaChart></ResponsiveContainer></div></Card></div>
-);
+  return (
+    <div className="space-y-6 animate-fade-in">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm">
+        <div>
+          <h3 className="text-xl font-black text-slate-800">Market Events & Seasons 2026</h3>
+          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest">Connected to Gemini AI for real-time market intelligence</p>
+        </div>
+        <div className="flex items-center gap-3 w-full md:w-auto">
+          <select 
+            value={selectedArea} 
+            onChange={(e) => onAreaChange(e.target.value)}
+            className="bg-slate-50 border-none rounded-2xl px-4 py-3 text-xs font-black uppercase tracking-widest outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            {areas.map(area => <option key={area} value={area}>{area}</option>)}
+          </select>
+          <button 
+            onClick={onFetch}
+            disabled={isLoading}
+            className="flex-1 md:flex-none px-6 py-3 bg-indigo-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg hover:bg-indigo-700 transition-all disabled:opacity-50"
+          >
+            {isLoading ? <Loader size={16} className="animate-spin"/> : <RefreshCw size={16}/>}
+            {isLoading ? 'Syncing...' : 'Sync Events'}
+          </button>
+        </div>
+      </div>
 
-const PricingView: React.FC = () => (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 animate-fade-in">{pricingRecommendations.map((item, idx) => (<div key={idx} className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm flex flex-col hover:shadow-xl transition-all"><div className="flex justify-between items-start mb-6"><div><p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Target Date</p><h3 className="font-black text-slate-800 text-xl">{item.date}</h3></div><Badge type={item.status === 'Pending' ? 'blue' : 'neutral'} text={item.status} /></div><div className="mb-6 space-y-1"><p className="text-[10px] text-slate-400 uppercase font-black">AI Optimal Price</p><p className="text-3xl font-black text-indigo-600">Rp {item.recommend.toLocaleString()}</p><p className="text-xs text-red-400 line-through font-bold">Rp {item.current.toLocaleString()}</p></div><div className="p-4 bg-slate-50 rounded-2xl mb-6 flex-1"><p className="text-[10px] font-black text-slate-400 uppercase mb-1">Reasoning</p><p className="text-xs text-slate-600 font-medium leading-relaxed">{item.reason}</p></div><div className="flex gap-2"><button className="flex-1 py-3 border-2 border-slate-50 rounded-2xl text-[10px] font-black uppercase hover:bg-slate-50">Reject</button><button className="flex-1 py-3 bg-indigo-600 text-white rounded-2xl text-[10px] font-black uppercase hover:bg-indigo-700 shadow-lg shadow-indigo-100">Accept Rate</button></div></div>))}</div>
-);
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {eventsData.map(evt => {
+          const eventDate = new Date(evt.date);
+          const isUpcoming = eventDate >= today;
+          
+          return (
+            <div key={evt.id} className={`bg-white p-6 rounded-[28px] border-2 shadow-sm transition-all hover:shadow-md ${isUpcoming ? 'border-emerald-50' : 'border-rose-50'}`}>
+              <div className="flex justify-between mb-4">
+                <div className="flex flex-col">
+                  <span className="text-[10px] font-black text-indigo-600 uppercase tracking-widest">{evt.category}</span>
+                  <div className={`mt-1 px-2 py-0.5 rounded-full text-[8px] font-black uppercase inline-block w-fit ${isUpcoming ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                    {isUpcoming ? 'Upcoming' : 'Past Event'}
+                  </div>
+                </div>
+                <Badge type={evt.impact} text={evt.impact} />
+              </div>
+              <h3 className="font-black text-slate-800 text-lg leading-tight mb-2">{evt.name}</h3>
+              <p className={`text-xs mb-4 font-bold flex items-center gap-1 ${isUpcoming ? 'text-emerald-600' : 'text-rose-600'}`}>
+                <Calendar size={12}/> {eventDate.toDateString()}
+              </p>
+              <p className="text-sm text-slate-500 leading-relaxed line-clamp-3">{evt.description}</p>
+              {evt.attendees > 0 && (
+                <div className="mt-4 pt-4 border-t border-slate-50 flex items-center gap-2 text-[10px] font-black text-slate-400 uppercase">
+                  <Users size={12}/> {(evt.attendees || 0).toLocaleString()} Estimated Attendees
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const ForecastView: React.FC<{ 
+  forecastData: ForecastDay[], 
+  competitors: Competitor[], 
+  eventsData: EventData[],
+  activeProperty: MyProperty
+}> = ({ forecastData, competitors, eventsData, activeProperty }) => {
+  const [strategy, setStrategy] = useState<string>("");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const downloadTemplate = () => {
+    const headers = "Date,Occupancy (%),Pickup,ADR,RevPAR\n";
+    // Generate 30 days template as recommended
+    const rows = Array.from({ length: 30 }, (_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() + i);
+      return `${d.toISOString().split('T')[0]},0,0,0,0`;
+    }).join("\n");
+    
+    const blob = new Blob([headers + rows], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.setAttribute('hidden', '');
+    a.setAttribute('href', url);
+    a.setAttribute('download', 'RevMax_Forecast_Template_30Days.csv');
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      alert(`File "${file.name}" berhasil diunggah. Sistem sedang memproses data forecast 30 hari ke depan...`);
+    }
+  };
+
+  const generateNextStrategy = async () => {
+    setIsGenerating(true);
+    try {
+      const context = `
+        Hotel: ${activeProperty.name}
+        Current Price: Rp ${activeProperty.price.toLocaleString()}
+        Forecast (Next 14 days): ${JSON.stringify(forecastData.slice(0, 14))}
+        Competitors: ${JSON.stringify(competitors.map(c => ({ name: c.name, price: c.price })))}
+        Upcoming Events: ${JSON.stringify(eventsData.filter(e => new Date(e.date) >= new Date()).slice(0, 5))}
+      `;
+      const prompt = `Berdasarkan data forecast, harga kompetitor, dan event mendatang berikut: ${context}. 
+      Berikan "Next Strategy" yang komprehensif untuk hotel ini. 
+      Strategi harus mencakup:
+      1. Penyesuaian Harga (Pricing Strategy)
+      2. Strategi Distribusi (Distribution Strategy)
+      3. Rekomendasi Promosi (Promotion Recommendations)
+      4. Fokus Operasional (Operational Focus).
+      Gunakan bahasa Indonesia yang profesional dan strategis.`;
+      
+      const response = await callGeminiAPI(prompt, "You are a Senior Revenue Strategy Director.");
+      setStrategy(response);
+    } catch (error) {
+      setStrategy("Gagal menghasilkan strategi. Silakan coba lagi.");
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8 animate-fade-in">
+      <div className="flex justify-between items-center bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm">
+        <div>
+          <h2 className="text-2xl font-black text-slate-800">Revenue Forecast & Strategy</h2>
+          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Predictive analytics & strategic planning</p>
+        </div>
+        <div className="flex gap-3">
+          <button 
+            onClick={() => setShowImport(!showImport)}
+            className="px-6 py-3 bg-slate-100 text-slate-600 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center gap-2 hover:bg-slate-200 transition-all"
+          >
+            <Download size={16}/> {showImport ? 'Close Import' : 'Import Excel'}
+          </button>
+          <button 
+            onClick={generateNextStrategy}
+            disabled={isGenerating}
+            className="px-6 py-3 bg-indigo-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-indigo-100 hover:bg-indigo-700 transition-all disabled:opacity-50"
+          >
+            {isGenerating ? <Loader size={16} className="animate-spin"/> : <Sparkles size={16}/>}
+            {isGenerating ? 'Generating...' : 'Generate Next Strategy'}
+          </button>
+        </div>
+      </div>
+
+      {showImport && (
+        <div className="bg-indigo-50 p-8 rounded-[40px] border border-indigo-100 animate-fade-in-up">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-lg">
+              <FileSpreadsheet size={20}/>
+            </div>
+            <div>
+              <h4 className="font-black text-indigo-900 uppercase text-xs tracking-widest">Excel Data Import Template</h4>
+              <p className="text-[10px] text-indigo-600 font-bold">Download template and upload your PMS data</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div className="space-y-4">
+              <p className="text-xs text-indigo-900/70 font-medium leading-relaxed">
+                Gunakan format kolom berikut untuk import data forecast dari PMS Anda. 
+                <span className="block mt-1 text-indigo-600 font-bold italic">Rekomendasi: Gunakan data 30 hari ke depan (Monthly Rolling Forecast).</span>
+              </p>
+              <div className="bg-white p-4 rounded-2xl border border-indigo-100 font-mono text-[10px] text-slate-600">
+                Date | Occupancy (%) | Pickup | ADR | RevPAR
+              </div>
+              <button 
+                onClick={downloadTemplate}
+                className="text-[10px] font-black text-indigo-600 uppercase flex items-center gap-1 hover:underline"
+              >
+                <Download size={12}/> Download 30-Day Template.csv
+              </button>
+            </div>
+            <div 
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const file = e.dataTransfer.files?.[0];
+                if (file) alert(`File "${file.name}" berhasil diunggah.`);
+              }}
+              className="border-2 border-dashed border-indigo-200 rounded-[32px] flex flex-col items-center justify-center p-8 bg-white/50 hover:bg-white transition-all cursor-pointer group relative"
+            >
+              <input 
+                type="file" 
+                ref={fileInputRef} 
+                onChange={handleFileChange} 
+                className="hidden" 
+                accept=".csv,.xlsx,.xls"
+              />
+              <UploadCloud size={32} className="text-indigo-300 group-hover:text-indigo-600 transition-colors mb-2"/>
+              <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest group-hover:text-indigo-600">Click or Drag Excel File Here</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="lg:col-span-2 space-y-8">
+          <Card title="Revenue & Demand Projection">
+            <div className="h-96 w-full mt-4">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={forecastData}>
+                  <defs>
+                    <linearGradient id="colorOcc" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3}/>
+                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/>
+                  <XAxis dataKey="date" tick={{fontSize: 10}} />
+                  <YAxis tick={{fontSize: 10}} />
+                  <Tooltip 
+                    contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
+                  />
+                  <Legend verticalAlign="top" align="right" height={36}/>
+                  <Area type="monotone" dataKey="occupancy" stroke="#6366f1" strokeWidth={3} fillOpacity={1} fill="url(#colorOcc)" name="Occupancy %" />
+                  <Line type="monotone" dataKey="pickup" stroke="#f43f5e" strokeWidth={2} name="Daily Pickup" dot={false} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+
+          {strategy && (
+            <div className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-xl animate-fade-in-up">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-indigo-100">
+                  <Sparkles size={24}/>
+                </div>
+                <div>
+                  <h3 className="text-xl font-black text-slate-800">AI Next Strategy Plan</h3>
+                  <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Generated based on current market intelligence</p>
+                </div>
+              </div>
+              <div className="prose prose-slate max-w-none">
+                <div className="text-sm text-slate-600 font-medium leading-relaxed whitespace-pre-line bg-slate-50 p-8 rounded-[32px] border border-slate-100">
+                  {strategy}
+                </div>
+              </div>
+              <div className="mt-8 flex justify-end gap-3">
+                <button className="px-6 py-3 bg-slate-100 text-slate-600 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all">Save to PDF</button>
+                <button className="px-6 py-3 bg-indigo-600 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-indigo-700 shadow-lg shadow-indigo-100 transition-all">Apply Strategy</button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-8">
+          <Card title="Forecast Summary">
+            <div className="space-y-6 mt-4">
+              <div className="p-5 bg-emerald-50 rounded-3xl border border-emerald-100">
+                <p className="text-[10px] font-black text-emerald-600 uppercase tracking-widest mb-1">Avg Occupancy (14d)</p>
+                <p className="text-3xl font-black text-emerald-700">82.4%</p>
+                <div className="flex items-center gap-1 mt-1 text-[10px] font-bold text-emerald-600">
+                  <ArrowUp size={12}/> 4.2% vs last week
+                </div>
+              </div>
+              <div className="p-5 bg-indigo-50 rounded-3xl border border-indigo-100">
+                <p className="text-[10px] font-black text-indigo-600 uppercase tracking-widest mb-1">Forecasted RevPAR</p>
+                <p className="text-3xl font-black text-indigo-700">Rp 985k</p>
+                <div className="flex items-center gap-1 mt-1 text-[10px] font-bold text-indigo-600">
+                  <ArrowUp size={12}/> 1.5% vs target
+                </div>
+              </div>
+              <div className="p-5 bg-amber-50 rounded-3xl border border-amber-100">
+                <p className="text-[10px] font-black text-amber-600 uppercase tracking-widest mb-1">Pickup Velocity</p>
+                <p className="text-3xl font-black text-amber-700">+12</p>
+                <p className="text-[10px] font-bold text-amber-600 mt-1">Rooms per day avg</p>
+              </div>
+            </div>
+          </Card>
+
+          <Card title="Strategy Checklist">
+            <div className="space-y-4 mt-4">
+              {[
+                { label: 'Update OTA Rates', done: true },
+                { label: 'Check Event Parity', done: true },
+                { label: 'Review Comp Set', done: false },
+                { label: 'Adjust Group Ceilings', done: false },
+              ].map((item, i) => (
+                <div key={i} className="flex items-center gap-3 p-4 bg-slate-50/50 rounded-2xl border border-slate-50">
+                  <div className={`w-5 h-5 rounded-lg flex items-center justify-center ${item.done ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-400'}`}>
+                    {item.done ? <Check size={12}/> : <div className="w-2 h-2 bg-slate-300 rounded-full"/>}
+                  </div>
+                  <span className={`text-xs font-bold ${item.done ? 'text-slate-400 line-through' : 'text-slate-700'}`}>{item.label}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const PricingView: React.FC<{ 
+    recommendations: any[], 
+    onOptimize: () => void, 
+    isLoading: boolean,
+    barRate: number,
+    setBarRate: (val: number) => void,
+    promotions: any[],
+    setPromotions: (val: any[]) => void,
+    onAnalyzeParity: () => void,
+    parityAnalysis: string,
+    isParityLoading: boolean,
+    bookingUrl: string,
+    onDeletePromotion: (id: number) => void,
+    onAddPromotion: () => void
+}> = ({ recommendations, onOptimize, isLoading, barRate, setBarRate, promotions, setPromotions, onAnalyzeParity, parityAnalysis, isParityLoading, bookingUrl, onDeletePromotion, onAddPromotion }) => {
+    const pendingCount = recommendations.filter(r => r.status === 'Pending').length;
+    const [calcPrice, setCalcPrice] = useState<number>(barRate);
+    const [selectedOtaName, setSelectedOtaName] = useState('Trip.com');
+    const [selectedMainPromoId, setSelectedMainPromoId] = useState<string | null>(null);
+    const [selectedStackableIds, setSelectedStackableIds] = useState<string[]>([]);
+    const [isEditMode, setIsEditMode] = useState(false);
+
+    const [otaLogics, setOtaLogics] = useStickyState([
+        { 
+            name: 'Trip.com', 
+            commission: 0.15, 
+            color: 'text-blue-600', 
+            bg: 'bg-blue-50',
+            border: 'border-blue-100',
+            savedMainPromoId: null,
+            savedStackableIds: [],
+            mainPromos: [
+                { id: 'basic', name: 'Basic Deal', discount: 25, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'early', name: 'Early Bird', discount: 20, bookingPeriod: '14 days prior', stayPeriod: 'Anytime' },
+                { id: 'last', name: 'Last Minute', discount: 15, bookingPeriod: '0-3 days prior', stayPeriod: 'Anytime' },
+                { id: 'package', name: 'Package', discount: 56, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'mega', name: 'Campaign (Mega Sale)', discount: 25, nonStackable: true, bookingPeriod: '15-30 Apr', stayPeriod: '15 Apr - 30 May' },
+            ],
+            stackablePromos: [
+                { id: 'mobile', name: 'Mobile Rate', discount: 15, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'tripplus', name: 'Member (TripPlus)', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'smart', name: 'Smart Choice', discount: 5, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'coin', name: 'Coin / Cashback', discount: 5, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            scenarios: [
+                { name: 'Basic + Stackable', main: 'basic', stack: ['mobile', 'tripplus'] },
+                { name: 'Package + Member', main: 'package', stack: ['tripplus'] },
+                { name: 'Mega Sale', main: 'mega', stack: [] },
+            ]
+        },
+        { 
+            name: 'Booking.com', 
+            commission: 0.18, 
+            color: 'text-indigo-600', 
+            bg: 'bg-indigo-50',
+            border: 'border-indigo-100',
+            savedMainPromoId: null,
+            savedStackableIds: [],
+            mainPromos: [
+                { id: 'basic', name: 'Standard Discount', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'genius', name: 'Genius Discount', discount: 15, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            stackablePromos: [
+                { id: 'mobile', name: 'Mobile Rate', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            scenarios: []
+        },
+        { 
+            name: 'Agoda', 
+            commission: 0.20, 
+            color: 'text-rose-600', 
+            bg: 'bg-rose-50',
+            border: 'border-rose-100',
+            savedMainPromoId: null,
+            savedStackableIds: [],
+            mainPromos: [
+                { id: 'basic', name: 'Agoda VIP', discount: 12, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            stackablePromos: [
+                { id: 'mobile', name: 'Mobile App Only', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            scenarios: []
+        },
+        { 
+            name: 'Traveloka', 
+            commission: 0.18, 
+            color: 'text-sky-600', 
+            bg: 'bg-sky-50',
+            border: 'border-sky-100',
+            savedMainPromoId: null,
+            savedStackableIds: [],
+            mainPromos: [
+                { id: 'basic', name: 'Epic Sale', discount: 20, bookingPeriod: '1-7 May', stayPeriod: '1-31 May' },
+            ],
+            stackablePromos: [
+                { id: 'mobile', name: 'App Only Discount', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            scenarios: []
+        },
+        { 
+            name: 'Tiket.com', 
+            commission: 0.15, 
+            color: 'text-yellow-600', 
+            bg: 'bg-yellow-50',
+            border: 'border-yellow-100',
+            savedMainPromoId: null,
+            savedStackableIds: [],
+            mainPromos: [
+                { id: 'basic', name: 'Tiket Sale', discount: 15, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            stackablePromos: [
+                { id: 'mobile', name: 'App Only', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            scenarios: []
+        },
+        { 
+            name: 'Expedia', 
+            commission: 0.18, 
+            color: 'text-amber-600', 
+            bg: 'bg-amber-50', 
+            border: 'border-amber-100',
+            savedMainPromoId: null,
+            savedStackableIds: [],
+            mainPromos: [
+                { id: 'basic', name: 'Member Deal', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            stackablePromos: [
+                { id: 'mobile', name: 'Mobile App', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            scenarios: []
+        },
+    ], 'ota_logics_v3');
+
+    const resetToDefaults = () => {
+        if (confirm('Reset all OTA calculator logic to defaults? This will erase your custom edits.')) {
+            localStorage.removeItem('ota_logics_v2');
+            window.location.reload();
+        }
+    };
+
+    const currentOta = otaLogics.find(o => o.name === selectedOtaName) || otaLogics[0];
+    
+    // Load saved setup when switching OTAs
+    useEffect(() => {
+        const ota = otaLogics.find(o => o.name === selectedOtaName);
+        if (ota) {
+            setSelectedMainPromoId(ota.savedMainPromoId || null);
+            setSelectedStackableIds(ota.savedStackableIds || []);
+        }
+    }, [selectedOtaName]);
+
+    // Aggregate active promotions from all saved OTA setups
+    useEffect(() => {
+        const activeSummary: any[] = [];
+        otaLogics.forEach(ota => {
+            if (ota.savedMainPromoId) {
+                const main = ota.mainPromos?.find(p => p.id === ota.savedMainPromoId);
+                if (main) {
+                    activeSummary.push({
+                        id: `${ota.name}-${main.id}`,
+                        name: `[${ota.name}] ${main.name}`,
+                        discount: main.discount,
+                        bookingPeriod: main.bookingPeriod,
+                        stayPeriod: main.stayPeriod,
+                        type: 'Percentage',
+                        status: 'Active'
+                    });
+                }
+            }
+            ota.savedStackableIds?.forEach(sid => {
+                const stack = ota.stackablePromos?.find(p => p.id === sid);
+                if (stack) {
+                    activeSummary.push({
+                        id: `${ota.name}-${stack.id}`,
+                        name: `[${ota.name}] ${stack.name}`,
+                        discount: stack.discount,
+                        bookingPeriod: stack.bookingPeriod,
+                        stayPeriod: stack.stayPeriod,
+                        type: 'Percentage',
+                        status: 'Active'
+                    });
+                }
+            });
+        });
+        setPromotions(activeSummary);
+    }, [otaLogics]);
+
+    const handleSaveOtaSetup = () => {
+        const updatedLogics = otaLogics.map(o => {
+            if (o.name === selectedOtaName) {
+                return {
+                    ...o,
+                    savedMainPromoId: selectedMainPromoId,
+                    savedStackableIds: selectedStackableIds
+                };
+            }
+            return o;
+        });
+        setOtaLogics(updatedLogics);
+        alert(`Setup for ${selectedOtaName} saved to summary!`);
+    };
+
+    // Calculation Logic
+    const steps: { label: string, value: number, discount?: number }[] = [
+        { label: 'Base Rate (BAR)', value: calcPrice }
+    ];
+
+    let runningPrice = calcPrice;
+    const mainPromo = currentOta.mainPromos?.find(p => p.id === selectedMainPromoId);
+    
+    if (mainPromo) {
+        runningPrice = runningPrice * (1 - mainPromo.discount / 100);
+        steps.push({ label: `Main Promo: ${mainPromo.name}`, value: runningPrice, discount: mainPromo.discount });
+        
+        if (!mainPromo.nonStackable) {
+            currentOta.stackablePromos?.forEach(s => {
+                if (selectedStackableIds.includes(s.id)) {
+                    runningPrice = runningPrice * (1 - s.discount / 100);
+                    steps.push({ label: `Stackable: ${s.name}`, value: runningPrice, discount: s.discount });
+                }
+            });
+        }
+    }
+
+    const finalSellingRate = runningPrice;
+    const commissionAmt = finalSellingRate * currentOta.commission;
+    const nettAmt = finalSellingRate - commissionAmt;
+    const nettNett = nettAmt / 1.21;
+    
+    return (
+        <div className="space-y-8 animate-fade-in">
+            {/* Header Section */}
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm">
+                <div>
+                    <h3 className="text-2xl font-black text-slate-800">Revenue & Pricing Control</h3>
+                    <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Manage BAR, Promotions & AI Recommendations</p>
+                </div>
+                <div className="flex items-center gap-3 w-full md:w-auto">
+                    <button 
+                        onClick={onOptimize} 
+                        disabled={isLoading}
+                        className="flex-1 md:flex-none px-8 py-4 bg-indigo-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-indigo-100 hover:bg-indigo-700 transition-all disabled:opacity-50"
+                    >
+                        {isLoading ? <Loader size={16} className="animate-spin"/> : <Sparkles size={16}/>}
+                        {isLoading ? 'Optimizing...' : 'Run AI Optimizer'}
+                    </button>
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                {/* Left Column: BAR & Promotions */}
+                <div className="space-y-8">
+                    {/* BAR Rate Control */}
+                    <div className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm">
+                        <div className="flex items-center gap-3 mb-6">
+                            <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600">
+                                <DollarSign size={20}/>
+                            </div>
+                            <h4 className="font-black text-slate-800 uppercase text-xs tracking-widest">Base Available Rate (BAR)</h4>
+                        </div>
+                        <div className="space-y-4">
+                            <div>
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Current BAR Rate</label>
+                                <div className="relative">
+                                    <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-slate-400">Rp</span>
+                                    <input 
+                                        type="number" 
+                                        value={barRate}
+                                        onChange={(e) => setBarRate(Number(e.target.value))}
+                                        className="w-full pl-12 pr-4 py-4 bg-slate-50 border-none rounded-2xl font-black text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
+                                    />
+                                </div>
+                            </div>
+                            <button 
+                                onClick={onAnalyzeParity}
+                                disabled={isParityLoading}
+                                className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-slate-800 transition-all disabled:opacity-50"
+                            >
+                                {isParityLoading ? <Loader size={14} className="animate-spin"/> : <RefreshCw size={14}/>}
+                                Check Parity with Booking.com
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Active Promotions Summary */}
+                    <div className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm">
+                        <div className="flex items-center justify-between mb-6">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 bg-rose-50 rounded-xl flex items-center justify-center text-rose-600">
+                                    <Tag size={20}/>
+                                </div>
+                                <h4 className="font-black text-slate-800 uppercase text-xs tracking-widest">Active Promotions Summary (All OTAs)</h4>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <div className="px-3 py-1 bg-slate-100 rounded-full text-[8px] font-black text-slate-400 uppercase">
+                                    Multi-OTA Sync
+                                </div>
+                            </div>
+                        </div>
+                        <div className="space-y-3">
+                            {promotions.length > 0 ? promotions.map(promo => (
+                                <div key={promo.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between group">
+                                    <div className="flex-1">
+                                        <p className="font-black text-slate-800 text-[10px] uppercase tracking-tight">{promo.name}</p>
+                                        <div className="flex flex-wrap gap-2 mt-1">
+                                            <p className="text-[8px] font-bold text-slate-400 uppercase">-{promo.discount}% Discount</p>
+                                            {promo.bookingPeriod && <p className="text-[8px] font-bold text-indigo-400 uppercase">Book: {promo.bookingPeriod}</p>}
+                                            {promo.stayPeriod && <p className="text-[8px] font-bold text-emerald-400 uppercase">Stay: {promo.stayPeriod}</p>}
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <button 
+                                            onClick={() => {
+                                                const otaMatch = promo.name.match(/\[(.*?)\]/);
+                                                const otaName = otaMatch ? otaMatch[1] : null;
+                                                if (otaName) {
+                                                    setSelectedOtaName(otaName);
+                                                    document.getElementById('ota-calculator')?.scrollIntoView({ behavior: 'smooth' });
+                                                }
+                                            }}
+                                            className="p-2 text-slate-300 hover:text-indigo-600 hover:bg-white rounded-lg transition-all opacity-0 group-hover:opacity-100"
+                                            title="Edit in Calculator"
+                                        >
+                                            <Settings size={14}/>
+                                        </button>
+                                        <button 
+                                            onClick={() => {
+                                                const parts = promo.id.split('-');
+                                                const otaName = parts[0];
+                                                const pId = parts.slice(1).join('-');
+                                                const updatedLogics = otaLogics.map(o => {
+                                                    if (o.name === otaName) {
+                                                        if (o.savedMainPromoId === pId) return { ...o, savedMainPromoId: null };
+                                                        return { ...o, savedStackableIds: o.savedStackableIds?.filter(sid => sid !== pId) || [] };
+                                                    }
+                                                    return o;
+                                                });
+                                                setOtaLogics(updatedLogics);
+                                            }}
+                                            className="p-2 text-slate-300 hover:text-rose-600 hover:bg-white rounded-lg transition-all opacity-0 group-hover:opacity-100"
+                                            title="Remove from Summary"
+                                        >
+                                            <Trash2 size={14}/>
+                                        </button>
+                                        <span className="px-2 py-1 bg-emerald-100 text-emerald-700 text-[8px] font-black uppercase rounded-md">Live</span>
+                                    </div>
+                                </div>
+                            )) : (
+                                <div className="py-8 text-center bg-slate-50 rounded-3xl border border-dashed border-slate-200">
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">No Promotions Selected</p>
+                                    <p className="text-[8px] font-bold text-slate-300 uppercase mt-1">Select an OTA & Promo in the Calculator</p>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                </div>
+
+                {/* Right Column: Advanced Calculator & Recommendations */}
+                <div className="lg:col-span-2 space-y-8">
+                    {/* Advanced OTA Pricing Calculator */}
+                    <div id="ota-calculator" className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm overflow-hidden">
+                        <div className="flex items-center justify-between mb-8">
+                            <div className="flex items-center gap-3">
+                                <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center text-emerald-600 shadow-inner">
+                                    <Calculator size={24}/>
+                                </div>
+                                <div>
+                                    <h4 className="font-black text-slate-800 uppercase text-xs tracking-widest">Advanced OTA Calculator</h4>
+                                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">Layered Discount Simulation</p>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <button 
+                                    onClick={handleSaveOtaSetup}
+                                    className="px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 shadow-lg shadow-indigo-100"
+                                >
+                                    <Save size={12}/> Save Setup
+                                </button>
+                                {isEditMode && (
+                                    <button 
+                                        onClick={resetToDefaults}
+                                        className="px-4 py-2 bg-slate-100 text-slate-400 hover:text-rose-500 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all"
+                                    >
+                                        Reset Defaults
+                                    </button>
+                                )}
+                                <button 
+                                    onClick={() => setIsEditMode(!isEditMode)}
+                                    className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                                        isEditMode 
+                                        ? 'bg-rose-100 text-rose-600' 
+                                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                    }`}
+                                >
+                                    {isEditMode ? 'Exit Edit Mode' : 'Edit Calculator Logic'}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="space-y-8">
+                            {/* Step 1: Input BAR */}
+                            <div className="p-6 bg-slate-50 rounded-3xl border border-slate-100">
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 block">Step 1: Input Base Rate (BAR)</label>
+                                <div className="relative">
+                                    <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-slate-400">Rp</span>
+                                    <input 
+                                        type="number" 
+                                        value={calcPrice}
+                                        onChange={(e) => setCalcPrice(Number(e.target.value))}
+                                        className="w-full pl-12 pr-4 py-4 bg-white border-none rounded-2xl font-black text-slate-800 text-xl outline-none focus:ring-2 focus:ring-emerald-500 transition-all shadow-sm"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Step 2: Select OTA */}
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between px-1">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Step 2: Select OTA Platform</label>
+                                    {isEditMode && (
+                                        <button 
+                                            onClick={() => {
+                                                const name = prompt("Enter OTA Name:");
+                                                if (name) {
+                                                    const newOta: any = {
+                                                        name,
+                                                        commission: 0.15,
+                                                        color: 'text-slate-600',
+                                                        bg: 'bg-slate-50',
+                                                        border: 'border-slate-100',
+                                                        savedMainPromoId: null,
+                                                        savedStackableIds: [],
+                                                        mainPromos: [],
+                                                        stackablePromos: [],
+                                                        scenarios: []
+                                                    };
+                                                    setOtaLogics([...otaLogics, newOta]);
+                                                }
+                                            }}
+                                            className="text-[10px] font-black text-indigo-600 uppercase"
+                                        >
+                                            + Add Custom OTA
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                                    {otaLogics.map(ota => (
+                                        <div key={ota.name} className="relative group">
+                                            <button 
+                                                onClick={() => {
+                                                    setSelectedOtaName(ota.name);
+                                                    setSelectedMainPromoId(null);
+                                                    setSelectedStackableIds([]);
+                                                }}
+                                                className={`w-full p-4 rounded-2xl border transition-all flex flex-col items-center gap-2 ${
+                                                    selectedOtaName === ota.name 
+                                                    ? `${ota.bg} ${ota.border} shadow-md scale-[1.02]` 
+                                                    : 'bg-white border-slate-100 hover:border-slate-200'
+                                                }`}
+                                            >
+                                                <span className={`text-[10px] font-black uppercase tracking-widest ${selectedOtaName === ota.name ? ota.color : 'text-slate-400'}`}>
+                                                    {ota.name}
+                                                </span>
+                                                {isEditMode ? (
+                                                    <div className="flex flex-col items-center gap-2">
+                                                        <div className="flex items-center gap-1">
+                                                            <span className="text-[8px] font-bold text-slate-300">Comm:</span>
+                                                            <input 
+                                                                type="number"
+                                                                step="0.01"
+                                                                value={ota.commission}
+                                                                onChange={(e) => {
+                                                                    const val = Number(e.target.value);
+                                                                    setOtaLogics(otaLogics.map(o => o.name === ota.name ? { ...o, commission: val } : o));
+                                                                }}
+                                                                className="w-10 bg-transparent border-none p-0 text-[8px] font-black text-slate-600 focus:ring-0"
+                                                            />
+                                                        </div>
+                                                        <button 
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                if (confirm(`Hapus OTA ${ota.name}?`)) {
+                                                                    setOtaLogics(otaLogics.filter(o => o.name !== ota.name));
+                                                                    if (selectedOtaName === ota.name) setSelectedOtaName(otaLogics[0]?.name || '');
+                                                                }
+                                                            }}
+                                                            className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg transition-all"
+                                                        >
+                                                            <Trash2 size={12}/>
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-[8px] font-bold text-slate-300">Comm: {Math.round(ota.commission * 100)}%</span>
+                                                )}
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Scenario Presets */}
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between px-1">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Quick Scenarios</label>
+                                    {isEditMode && (
+                                        <button 
+                                            onClick={() => {
+                                                const newScen = { name: 'New Scenario', main: '', stack: [] };
+                                                setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, scenarios: [...(o.scenarios || []), newScen] } : o));
+                                            }}
+                                            className="text-[10px] font-black text-indigo-600 uppercase"
+                                        >
+                                            + Add Scenario
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    {currentOta.scenarios?.map((scen, idx) => (
+                                        <div key={idx} className="flex items-center gap-1">
+                                            {isEditMode ? (
+                                                <div className="flex items-center bg-slate-100 rounded-xl px-3 py-2 gap-2">
+                                                    <input 
+                                                        type="text"
+                                                        value={scen.name}
+                                                        onChange={(e) => {
+                                                            const newScenarios = [...(currentOta.scenarios || [])];
+                                                            newScenarios[idx] = { ...scen, name: e.target.value };
+                                                            setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, scenarios: newScenarios } : o));
+                                                        }}
+                                                        className="bg-transparent border-none p-0 text-[9px] font-black uppercase text-slate-600 w-24 focus:ring-0"
+                                                        placeholder="Scenario Name"
+                                                    />
+                                                    <select 
+                                                        value={scen.main}
+                                                        onChange={(e) => {
+                                                            const newScenarios = [...(currentOta.scenarios || [])];
+                                                            newScenarios[idx] = { ...scen, main: e.target.value };
+                                                            setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, scenarios: newScenarios } : o));
+                                                        }}
+                                                        className="bg-transparent border-none p-0 text-[8px] font-bold text-slate-400 w-20 focus:ring-0"
+                                                    >
+                                                        <option value="">No Main</option>
+                                                        {currentOta.mainPromos?.map(p => (
+                                                            <option key={p.id} value={p.id}>{p.name}</option>
+                                                        ))}
+                                                    </select>
+                                                    <div className="flex gap-1 overflow-x-auto max-w-[150px] no-scrollbar">
+                                                        {currentOta.stackablePromos?.map(p => (
+                                                            <button 
+                                                                key={p.id}
+                                                                onClick={() => {
+                                                                    const newScenarios = [...(currentOta.scenarios || [])];
+                                                                    const currentStack = scen.stack || [];
+                                                                    const newStack = currentStack.includes(p.id) 
+                                                                        ? currentStack.filter(id => id !== p.id) 
+                                                                        : [...currentStack, p.id];
+                                                                    newScenarios[idx] = { ...scen, stack: newStack };
+                                                                    setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, scenarios: newScenarios } : o));
+                                                                }}
+                                                                className={`px-1.5 py-0.5 rounded text-[7px] font-bold transition-all ${
+                                                                    scen.stack?.includes(p.id) 
+                                                                    ? 'bg-emerald-500 text-white' 
+                                                                    : 'bg-slate-200 text-slate-400'
+                                                                }`}
+                                                            >
+                                                                {p.name.split(' ')[0]}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                    <button 
+                                                        onClick={() => {
+                                                            const newScenarios = currentOta.scenarios?.filter((_, i) => i !== idx);
+                                                            setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, scenarios: newScenarios } : o));
+                                                        }}
+                                                        className="text-rose-500"
+                                                    >
+                                                        <Trash2 size={12}/>
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <button 
+                                                    onClick={() => {
+                                                        setSelectedMainPromoId(scen.main);
+                                                        setSelectedStackableIds(scen.stack);
+                                                    }}
+                                                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-[9px] font-black uppercase tracking-tight text-slate-600 transition-all"
+                                                >
+                                                    {scen.name}
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Step 3: Main Promo */}
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between px-1">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Step 3: Main Promotion (Non-Stackable)</label>
+                                    {isEditMode && (
+                                        <button 
+                                            onClick={() => {
+                                                const newPromo: any = { id: `custom-${Date.now()}`, name: 'New Promo', discount: 10, bookingPeriod: 'All Year', stayPeriod: 'All Year' };
+                                                setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, mainPromos: [...(o.mainPromos || []), newPromo] } : o));
+                                            }}
+                                            className="text-[10px] font-black text-indigo-600 uppercase"
+                                        >
+                                            + Add Main Promo
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="grid grid-cols-1 gap-2">
+                                    {currentOta.mainPromos?.map((promo, idx) => (
+                                        <div key={promo.id} className="relative">
+                                            {isEditMode ? (
+                                                <div className="p-4 rounded-2xl border border-slate-100 bg-white flex items-center gap-4">
+                                                    <div className="flex flex-col gap-2 flex-1">
+                                                        <input 
+                                                            type="text"
+                                                            value={promo.name}
+                                                            onChange={(e) => {
+                                                                const newPromos = [...(currentOta.mainPromos || [])];
+                                                                newPromos[idx] = { ...promo, name: e.target.value };
+                                                                setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, mainPromos: newPromos } : o));
+                                                            }}
+                                                            className="bg-transparent border-none p-0 text-xs font-black uppercase text-slate-600 focus:ring-0"
+                                                            placeholder="Promo Name"
+                                                        />
+                                                        <div className="flex gap-2">
+                                                            <input 
+                                                                type="text"
+                                                                value={promo.bookingPeriod || ''}
+                                                                onChange={(e) => {
+                                                                    const newPromos = [...(currentOta.mainPromos || [])];
+                                                                    newPromos[idx] = { ...promo, bookingPeriod: e.target.value };
+                                                                    setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, mainPromos: newPromos } : o));
+                                                                }}
+                                                                className="bg-slate-50 border-none rounded-md px-2 py-1 text-[8px] font-bold text-indigo-400 focus:ring-0 w-20"
+                                                                placeholder="Booking Period"
+                                                            />
+                                                            <input 
+                                                                type="text"
+                                                                value={promo.stayPeriod || ''}
+                                                                onChange={(e) => {
+                                                                    const newPromos = [...(currentOta.mainPromos || [])];
+                                                                    newPromos[idx] = { ...promo, stayPeriod: e.target.value };
+                                                                    setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, mainPromos: newPromos } : o));
+                                                                }}
+                                                                className="bg-slate-50 border-none rounded-md px-2 py-1 text-[8px] font-bold text-emerald-400 focus:ring-0 w-20"
+                                                                placeholder="Stay Period"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-center gap-1">
+                                                        <input 
+                                                            type="number"
+                                                            value={promo.discount}
+                                                            onChange={(e) => {
+                                                                const newPromos = [...(currentOta.mainPromos || [])];
+                                                                newPromos[idx] = { ...promo, discount: Number(e.target.value) };
+                                                                setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, mainPromos: newPromos } : o));
+                                                            }}
+                                                            className="w-12 bg-slate-50 rounded-lg px-2 py-1 text-xs font-black text-indigo-600 focus:ring-0"
+                                                        />
+                                                        <span className="text-[10px] font-black text-slate-400">%</span>
+                                                    </div>
+                                                    <button 
+                                                        onClick={() => {
+                                                            const newPromos = currentOta.mainPromos?.filter(p => p.id !== promo.id);
+                                                            setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, mainPromos: newPromos } : o));
+                                                        }}
+                                                        className="p-1 text-rose-500"
+                                                    >
+                                                        <Trash2 size={14}/>
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <button 
+                                                    onClick={() => {
+                                                        setSelectedMainPromoId(selectedMainPromoId === promo.id ? null : promo.id);
+                                                        if (promo.nonStackable) setSelectedStackableIds([]);
+                                                    }}
+                                                    className={`w-full p-4 rounded-2xl border transition-all flex justify-between items-center ${
+                                                        selectedMainPromoId === promo.id 
+                                                        ? 'bg-indigo-600 border-indigo-700 text-white shadow-lg' 
+                                                        : 'bg-white border-slate-100 hover:bg-slate-50 text-slate-600'
+                                                    }`}
+                                                >
+                                                    <div className="flex items-center gap-3">
+                                                        {selectedMainPromoId === promo.id ? <CheckSquare size={16}/> : <Square size={16}/>}
+                                                        <span className="text-xs font-black uppercase tracking-tight">{promo.name}</span>
+                                                    </div>
+                                                    <span className={`text-xs font-black ${selectedMainPromoId === promo.id ? 'text-white' : 'text-indigo-600'}`}>
+                                                        -{promo.discount}%
+                                                    </span>
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Step 4: Stackable Promos */}
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between px-1">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Step 4: Add-on Promos (Stackable)</label>
+                                    {isEditMode && (
+                                        <button 
+                                            onClick={() => {
+                                                const newPromo: any = { id: `custom-stack-${Date.now()}`, name: 'New Add-on', discount: 5, bookingPeriod: 'All Year', stayPeriod: 'All Year' };
+                                                setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, stackablePromos: [...(o.stackablePromos || []), newPromo] } : o));
+                                            }}
+                                            className="text-[10px] font-black text-indigo-600 uppercase"
+                                        >
+                                            + Add Add-on
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="grid grid-cols-1 gap-2">
+                                    {currentOta.stackablePromos?.map((promo, idx) => (
+                                        <div key={promo.id} className="relative">
+                                            {isEditMode ? (
+                                                <div className="p-4 rounded-2xl border border-slate-100 bg-white flex items-center gap-4">
+                                                    <div className="flex flex-col gap-2 flex-1">
+                                                        <input 
+                                                            type="text"
+                                                            value={promo.name}
+                                                            onChange={(e) => {
+                                                                const newPromos = [...(currentOta.stackablePromos || [])];
+                                                                newPromos[idx] = { ...promo, name: e.target.value };
+                                                                setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, stackablePromos: newPromos } : o));
+                                                            }}
+                                                            className="bg-transparent border-none p-0 text-xs font-black uppercase text-slate-600 focus:ring-0"
+                                                            placeholder="Promo Name"
+                                                        />
+                                                        <div className="flex gap-2">
+                                                            <input 
+                                                                type="text"
+                                                                value={promo.bookingPeriod || ''}
+                                                                onChange={(e) => {
+                                                                    const newPromos = [...(currentOta.stackablePromos || [])];
+                                                                    newPromos[idx] = { ...promo, bookingPeriod: e.target.value };
+                                                                    setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, stackablePromos: newPromos } : o));
+                                                                }}
+                                                                className="bg-slate-50 border-none rounded-md px-2 py-1 text-[8px] font-bold text-indigo-400 focus:ring-0 w-20"
+                                                                placeholder="Booking Period"
+                                                            />
+                                                            <input 
+                                                                type="text"
+                                                                value={promo.stayPeriod || ''}
+                                                                onChange={(e) => {
+                                                                    const newPromos = [...(currentOta.stackablePromos || [])];
+                                                                    newPromos[idx] = { ...promo, stayPeriod: e.target.value };
+                                                                    setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, stackablePromos: newPromos } : o));
+                                                                }}
+                                                                className="bg-slate-50 border-none rounded-md px-2 py-1 text-[8px] font-bold text-emerald-400 focus:ring-0 w-20"
+                                                                placeholder="Stay Period"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-center gap-1">
+                                                        <input 
+                                                            type="number"
+                                                            value={promo.discount}
+                                                            onChange={(e) => {
+                                                                const newPromos = [...(currentOta.stackablePromos || [])];
+                                                                newPromos[idx] = { ...promo, discount: Number(e.target.value) };
+                                                                setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, stackablePromos: newPromos } : o));
+                                                            }}
+                                                            className="w-12 bg-slate-50 rounded-lg px-2 py-1 text-xs font-black text-emerald-600 focus:ring-0"
+                                                        />
+                                                        <span className="text-[10px] font-black text-slate-400">%</span>
+                                                    </div>
+                                                    <button 
+                                                        onClick={() => {
+                                                            const newPromos = currentOta.stackablePromos?.filter(p => p.id !== promo.id);
+                                                            setOtaLogics(otaLogics.map(o => o.name === selectedOtaName ? { ...o, stackablePromos: newPromos } : o));
+                                                        }}
+                                                        className="p-1 text-rose-500"
+                                                    >
+                                                        <Trash2 size={14}/>
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                selectedMainPromoId && !currentOta.mainPromos?.find(p => p.id === selectedMainPromoId)?.nonStackable && (
+                                                    <button 
+                                                        onClick={() => {
+                                                            if (selectedStackableIds.includes(promo.id)) {
+                                                                setSelectedStackableIds(selectedStackableIds.filter(id => id !== promo.id));
+                                                            } else {
+                                                                setSelectedStackableIds([...selectedStackableIds, promo.id]);
+                                                            }
+                                                        }}
+                                                        className={`w-full p-4 rounded-2xl border transition-all flex justify-between items-center ${
+                                                            selectedStackableIds.includes(promo.id) 
+                                                            ? 'bg-emerald-600 border-emerald-700 text-white shadow-lg' 
+                                                            : 'bg-white border-slate-100 hover:bg-slate-50 text-slate-600'
+                                                        }`}
+                                                    >
+                                                        <div className="flex items-center gap-3">
+                                                            {selectedStackableIds.includes(promo.id) ? <CheckSquare size={16}/> : <Square size={16}/>}
+                                                            <span className="text-xs font-black uppercase tracking-tight">{promo.name}</span>
+                                                        </div>
+                                                        <span className={`text-xs font-black ${selectedStackableIds.includes(promo.id) ? 'text-white' : 'text-emerald-600'}`}>
+                                                            -{promo.discount}%
+                                                        </span>
+                                                    </button>
+                                                )
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Calculation Summary */}
+                            <div className="p-8 bg-slate-900 rounded-[40px] text-white shadow-2xl relative overflow-hidden">
+                                <div className="absolute top-0 right-0 p-8 opacity-10">
+                                    <TrendingDown size={120}/>
+                                </div>
+                                
+                                <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-6">Calculation Result</h5>
+                                
+                                <div className="space-y-4 mb-8 relative z-10">
+                                    {steps.map((step, idx) => (
+                                        <div key={idx} className="flex justify-between items-center">
+                                            <div className="flex items-center gap-2">
+                                                <div className="w-1.5 h-1.5 rounded-full bg-indigo-500"></div>
+                                                <span className="text-[10px] font-bold text-slate-400 uppercase">{step.label}</span>
+                                            </div>
+                                            <div className="flex items-center gap-3">
+                                                {step.discount && <span className="text-[10px] font-black text-rose-400">-{step.discount}%</span>}
+                                                <span className="text-xs font-black">Rp {Math.round(step.value).toLocaleString('id-ID')}</span>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <div className="pt-6 border-t border-white/10 relative z-10">
+                                    <div className="flex justify-between items-end mb-6">
+                                        <div>
+                                            <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest mb-1">Final Selling Rate</p>
+                                            <p className="text-3xl font-black">Rp {Math.round(finalSellingRate).toLocaleString('id-ID')}</p>
+                                        </div>
+                                        <div className="text-right">
+                                            <p className="text-[10px] font-black text-emerald-400 uppercase tracking-widest mb-1">Nett to Hotel</p>
+                                            <p className="text-xl font-black text-emerald-400">Rp {Math.round(nettAmt).toLocaleString('id-ID')}</p>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="grid grid-cols-2 gap-4 pt-6 border-t border-white/5">
+                                        <div>
+                                            <p className="text-[9px] font-bold text-slate-500 uppercase">Commission ({currentOta.commission * 100}%)</p>
+                                            <p className="text-xs font-black text-slate-300">Rp {Math.round(commissionAmt).toLocaleString('id-ID')}</p>
+                                        </div>
+                                        <div className="text-right">
+                                            <p className="text-[9px] font-bold text-slate-500 uppercase">Nett Nett (Excl. 21% Tax)</p>
+                                            <p className="text-xs font-black text-slate-300">Rp {Math.round(nettNett).toLocaleString('id-ID')}</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {selectedOtaName === 'Trip.com' && (
+                                <div className="p-6 bg-blue-50 rounded-3xl border border-blue-100">
+                                    <p className="text-[10px] font-black text-blue-700 uppercase flex items-center gap-2 mb-2">
+                                        <Info size={14}/> Trip.com Strategy Insight
+                                    </p>
+                                    <p className="text-[10px] text-blue-600/80 leading-relaxed font-medium">
+                                        {selectedMainPromoId === 'mega' 
+                                            ? "Campaign Mega Sale bersifat NON-STACKABLE. Member TripPlus atau Mobile Rate tidak akan mengurangi harga lebih lanjut untuk menjaga parity."
+                                            : "Gunakan layering (Basic Deal + Mobile + Member) untuk meningkatkan visibilitas di algoritma Trip.com, namun pastikan Nett Nett masih di atas Floor Rate Anda."}
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                    {/* Parity Analysis Result */}
+                    {parityAnalysis && (
+                        <div className="bg-indigo-600 p-8 rounded-[40px] text-white shadow-xl shadow-indigo-100 animate-fade-in-up">
+                            <div className="flex items-center gap-3 mb-6">
+                                <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-md">
+                                    <Globe size={24}/>
+                                </div>
+                                <div>
+                                    <h3 className="text-xl font-black">Booking.com Parity Analysis</h3>
+                                    <p className="text-indigo-100 text-[10px] font-black uppercase tracking-widest">Real-time parity & promotion audit</p>
+                                </div>
+                            </div>
+                            <div className="bg-white/10 backdrop-blur-md p-6 rounded-[32px] border border-white/20">
+                                <p className="text-sm font-medium leading-relaxed whitespace-pre-line opacity-95">
+                                    {parityAnalysis}
+                                </p>
+                            </div>
+                            <div className="mt-6 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-indigo-200">
+                                <ExternalLink size={12}/> Target Link: <a href={bookingUrl} target="_blank" rel="noreferrer" className="underline hover:text-white transition-colors truncate max-w-xs">{bookingUrl}</a>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* AI Recommendations */}
+                    <div className="space-y-6">
+                        <div className="flex items-center justify-between px-4">
+                            <h4 className="font-black text-slate-800 uppercase text-xs tracking-widest">AI Rate Recommendations</h4>
+                            {pendingCount > 0 && (
+                                <div className="flex gap-3">
+                                    <button className="text-[10px] font-black text-slate-400 uppercase hover:text-rose-500">Reject All</button>
+                                    <button className="text-[10px] font-black text-emerald-600 uppercase hover:underline">Accept All ({pendingCount})</button>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {recommendations.map((item, idx) => {
+                                const diff = item.recommend - item.current;
+                                const pct = ((diff / item.current) * 100).toFixed(1);
+                                const isUp = diff > 0;
+
+                                return (
+                                    <div key={idx} className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm flex flex-col hover:shadow-2xl transition-all group relative overflow-hidden">
+                                        {item.confidence >= 90 && (
+                                            <div className="absolute top-0 right-0 bg-indigo-600 text-white text-[8px] font-black uppercase px-4 py-1 rounded-bl-2xl flex items-center gap-1">
+                                                <Sparkles size={10}/> High Confidence
+                                            </div>
+                                        )}
+                                        
+                                        <div className="flex justify-between items-start mb-8">
+                                            <div className="flex items-center gap-4">
+                                                <div className="w-12 h-12 bg-slate-50 rounded-2xl flex items-center justify-center text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-all">
+                                                    <Calendar size={24}/>
+                                                </div>
+                                                <div>
+                                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Target Date</p>
+                                                    <h3 className="font-black text-slate-800 text-xl">{item.date}</h3>
+                                                </div>
+                                            </div>
+                                            <Badge type={item.status === 'Pending' ? 'blue' : 'neutral'} text={item.status} />
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-4 mb-8">
+                                            <div className="p-5 bg-slate-50 rounded-3xl border border-slate-100">
+                                                <p className="text-[10px] text-slate-400 uppercase font-black mb-1">Current</p>
+                                                <p className="text-lg font-black text-slate-400 line-through">Rp {(item.current || 0).toLocaleString()}</p>
+                                            </div>
+                                            <div className="p-5 bg-indigo-50 rounded-3xl border border-indigo-100 relative overflow-hidden group-hover:bg-indigo-600 transition-all duration-500">
+                                                <p className="text-[10px] text-indigo-400 uppercase font-black mb-1 group-hover:text-indigo-200">AI Optimal</p>
+                                                <p className="text-lg font-black text-indigo-600 group-hover:text-white transition-colors">Rp {(item.recommend || 0).toLocaleString()}</p>
+                                                <div className={`absolute top-2 right-2 flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[8px] font-black ${isUp ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white'}`}>
+                                                    {isUp ? <ArrowUp size={8}/> : <ArrowDown size={8}/>}
+                                                    {Math.abs(Number(pct))}%
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="p-6 bg-slate-50/50 rounded-[32px] mb-8 flex-1 border border-slate-100 group-hover:bg-white transition-all">
+                                            <div className="flex items-center justify-between mb-3">
+                                                <p className="text-[10px] font-black text-indigo-600 uppercase flex items-center gap-1">
+                                                    <ShieldAlert size={12}/> AI Strategy Reasoning
+                                                </p>
+                                                <div className="flex items-center gap-1">
+                                                    <div className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse"></div>
+                                                    <span className="text-[8px] font-black text-slate-400 uppercase">Market Avg: Rp {item.marketAvg?.toLocaleString()}</span>
+                                                </div>
+                                            </div>
+                                            <p className="text-xs text-slate-600 font-medium leading-relaxed italic">"{item.reason}"</p>
+                                        </div>
+
+                                        <div className="flex gap-3">
+                                            <button className="flex-1 py-4 border-2 border-slate-50 rounded-2xl text-[10px] font-black uppercase hover:bg-slate-50 transition-all text-slate-400">Reject</button>
+                                            <button className="flex-2 py-4 bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase hover:bg-indigo-600 shadow-lg shadow-slate-100 transition-all flex items-center justify-center gap-2">
+                                                Apply Recommendation <ChevronRight size={14}/>
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        {recommendations.length === 0 && !isLoading && (
+                            <div className="flex flex-col items-center justify-center py-20 bg-white rounded-[40px] border border-slate-100 border-dashed">
+                                <TrendingUp size={48} className="text-slate-200 mb-4"/>
+                                <p className="text-sm font-black text-slate-400 uppercase tracking-widest">No recommendations yet</p>
+                                <p className="text-xs text-slate-300 font-bold mt-2">Run the AI Optimizer to find revenue opportunities</p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
 
 const RulesView: React.FC = () => (
     <Card title="Yield Guard Rules" action={<button className="text-[10px] font-black text-indigo-600 uppercase border-2 border-indigo-50 px-3 py-1.5 rounded-xl hover:bg-indigo-50 transition-all">+ New Restriction</button>}><div className="space-y-4 mt-2">{restrictionsData.map(r => (<div key={r.id} className="flex justify-between items-center p-5 bg-slate-50/50 rounded-2xl border border-slate-50 group hover:border-indigo-100 transition-all"><div className="flex items-center gap-4"><div className={`w-3 h-3 rounded-full ${r.status === 'Active' ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`}></div><div><p className="font-black text-slate-800 text-sm tracking-tight">{r.type}</p><p className="text-[10px] text-slate-400 font-bold uppercase">{r.date} • {r.reason}</p></div></div><Badge type={r.status === 'Active' ? 'low' : 'neutral'} text={r.status} /></div>))}</div></Card>
 );
 
-const ReviewsView: React.FC = () => (
-    <div className="space-y-6 animate-fade-in"><div className="grid grid-cols-1 md:grid-cols-3 gap-6"><KPICard title="Reputation Score" value="4.8" subtext="Excellent" trend="up" icon={Sparkles} colorClass="bg-yellow-500" /><KPICard title="Response Rate" value="98%" subtext="12 min avg" trend="up" icon={MessageSquare} colorClass="bg-indigo-500" /><KPICard title="Guest Mood" value="92%" subtext="Positive" trend="up" icon={ThumbsUp} colorClass="bg-emerald-500" /></div><Card title="Live Guest Feed"><div className="space-y-8 mt-2">{recentReviews.map(r => (<div key={r.id} className="border-b border-slate-50 pb-8 last:border-0 group"><div className="flex justify-between mb-3"><div className="flex items-center gap-3"><div className="w-10 h-10 bg-indigo-50 rounded-full flex items-center justify-center font-black text-indigo-600 text-sm">{r.guest.charAt(0)}</div><div><h4 className="font-black text-slate-800 text-sm">{r.guest}</h4><p className="text-[10px] text-slate-400 font-bold uppercase">{r.source} • {r.date}</p></div></div><div className="flex text-yellow-400 text-xs">{'★'.repeat(r.rating)}{'☆'.repeat(5-r.rating)}</div></div><p className="text-sm text-slate-600 font-medium leading-relaxed bg-slate-50/50 p-4 rounded-2xl border border-slate-50">"{r.text}"</p><div className="mt-4 flex gap-4"><button className="text-[10px] font-black text-indigo-600 uppercase hover:underline flex items-center gap-1"><Sparkles size={12}/> Draft AI Reply</button><button className="text-[10px] font-black text-slate-400 uppercase hover:underline">Ignore</button></div></div>))}</div></Card></div>
+const ReviewsView: React.FC<{ 
+    reviews: any[],
+    reviewResponses: Record<number, string>, 
+    onDraft: (id: number, text: string) => void, 
+    isLoading: Record<number, boolean>,
+    onSync: () => void,
+    isSyncing: boolean,
+    otaUrls: Record<string, string>,
+    setOtaUrls: React.Dispatch<React.SetStateAction<Record<string, string>>>,
+    reputationScore: number,
+    guestMood: number
+}> = ({ reviews, reviewResponses, onDraft, isLoading, onSync, isSyncing, reputationScore, guestMood }) => (
+    <div className="space-y-6 animate-fade-in">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <KPICard title="Reputation Score" value={reputationScore.toString()} subtext={reputationScore >= 4.5 ? "Excellent" : "Good"} trend="up" icon={Sparkles} colorClass="bg-yellow-500" />
+            <KPICard title="Response Rate" value="98%" subtext="12 min avg" trend="up" icon={MessageSquare} colorClass="bg-indigo-500" />
+            <KPICard title="Guest Mood" value={`${guestMood}%`} subtext="Positive" trend="up" icon={ThumbsUp} colorClass="bg-emerald-500" />
+        </div>
+        <Card 
+            title="Live Guest Feed" 
+            action={
+                <button 
+                    onClick={onSync} 
+                    disabled={isSyncing}
+                    className="flex items-center gap-2 px-4 py-2 bg-indigo-50 text-indigo-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-indigo-100 transition-all disabled:opacity-50"
+                >
+                    {isSyncing ? <Loader size={12} className="animate-spin"/> : <RefreshCw size={12}/>}
+                    {isSyncing ? 'Syncing...' : 'Sync OTA Reviews'}
+                </button>
+            }
+        >
+            <div className="space-y-8 mt-2">
+                {reviews.map(r => (
+                    <div key={r.id} className="border-b border-slate-50 pb-8 last:border-0 group">
+                        <div className="flex justify-between mb-3">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 bg-indigo-50 rounded-full flex items-center justify-center font-black text-indigo-600 text-sm">{r.guest.charAt(0)}</div>
+                                <div>
+                                    <h4 className="font-black text-slate-800 text-sm">{r.guest}</h4>
+                                    <p className="text-[10px] text-slate-400 font-bold uppercase">{r.source} • {r.date}</p>
+                                </div>
+                            </div>
+                            <div className="flex text-yellow-400 text-xs">{'★'.repeat(r.rating)}{'☆'.repeat(5-r.rating)}</div>
+                        </div>
+                        <p className="text-sm text-slate-600 font-medium leading-relaxed bg-slate-50/50 p-4 rounded-2xl border border-slate-50">"{r.text}"</p>
+                        
+                        {reviewResponses[r.id] && (
+                            <div className="mt-4 p-4 bg-indigo-50/30 rounded-2xl border border-indigo-100 animate-fade-in">
+                                <p className="text-[10px] font-black text-indigo-400 uppercase mb-2 flex items-center gap-1"><Sparkles size={10}/> AI Draft Response</p>
+                                <p className="text-xs text-slate-700 leading-relaxed italic">"{reviewResponses[r.id]}"</p>
+                                <div className="mt-3 flex gap-2">
+                                    <button onClick={() => {navigator.clipboard.writeText(reviewResponses[r.id]); alert("Copied!")}} className="text-[9px] font-black text-indigo-600 uppercase bg-white px-3 py-1.5 rounded-lg border border-indigo-100 hover:bg-indigo-50">Copy & Send</button>
+                                    <button onClick={() => onDraft(r.id, r.text)} className="text-[9px] font-black text-slate-400 uppercase hover:underline">Regenerate</button>
+                                </div>
+                            </div>
+                        )}
+
+                        {!reviewResponses[r.id] && (
+                            <div className="mt-4 flex gap-4">
+                                <button 
+                                    onClick={() => onDraft(r.id, r.text)} 
+                                    disabled={isLoading[r.id]}
+                                    className="text-[10px] font-black text-indigo-600 uppercase hover:underline flex items-center gap-1 disabled:opacity-50"
+                                >
+                                    {isLoading[r.id] ? <Loader size={12} className="animate-spin"/> : <Sparkles size={12}/>} 
+                                    {isLoading[r.id] ? 'Drafting...' : 'Draft AI Reply'}
+                                </button>
+                                <button className="text-[10px] font-black text-slate-400 uppercase hover:underline">Ignore</button>
+                            </div>
+                        )}
+                    </div>
+                ))}
+            </div>
+        </Card>
+    </div>
 );
 
-const ReportsView: React.FC = () => {
-    const [report, setReport] = useState(""); const [loading, setLoading] = useState(false);
-    const generate = async () => { setLoading(true); const res = await callGeminiAPI("Summarize last 30 days performance."); setReport(res); setLoading(false); };
-    return (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 animate-fade-in"><Card title="Monthly Production Summary"><div className="h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={[{m: 'Jun', r: 400}, {m: 'Jul', r: 350}, {m: 'Aug', r: 500}, {m: 'Sep', r: 480}]}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/><XAxis dataKey="m" /><YAxis /><Tooltip /><Bar dataKey="r" fill="#6366f1" radius={[4,4,0,0]} /></BarChart></ResponsiveContainer></div></Card><Card title="Executive AI Reporting" action={<button onClick={generate} disabled={loading} className="text-[10px] font-black text-indigo-600 uppercase border-2 border-indigo-50 px-4 py-2 rounded-xl hover:bg-indigo-50">{loading ? 'Synthesizing...' : 'Generate Narratives'}</button>}>{report ? (<div className="p-4 bg-indigo-50/30 rounded-2xl text-xs text-slate-700 leading-relaxed font-medium animate-fade-in">{report}</div>) : (<div className="flex flex-col items-center justify-center py-20 text-slate-300"><FileText size={48} className="mb-2 opacity-20"/><p className="text-xs font-black uppercase tracking-widest">No report generated</p></div>)}</Card></div>
-    );
+const ReportsView: React.FC<{ 
+  competitors: Competitor[], 
+  activeProperty: MyProperty, 
+  events: EventData[], 
+  promotions: any[], 
+  otaAnalyses: any[], 
+  forecastData: ForecastDay[],
+  campaigns: Campaign[] 
+}> = ({ competitors, activeProperty, events, promotions, otaAnalyses, forecastData, campaigns }) => {
+  const [report, setReport] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const generateExecutiveReport = async () => {
+    setLoading(true);
+    const dataSummary = {
+      property: activeProperty.name,
+      currentPrice: activeProperty.price,
+      competitors: competitors.map(c => ({ name: c.name, price: c.price })),
+      upcomingEvents: events.slice(0, 5).map(e => ({ name: e.name, date: e.date, impact: e.impact })),
+      activePromotions: promotions.map(p => ({ name: p.name, discount: p.discount, status: p.status })),
+      otaAuditInsights: otaAnalyses.slice(0, 2).map(a => a.comparisonSummary)
+    };
+
+    const prompt = `As a Senior Revenue Manager, provide a concise but high-impact strategic executive summary for ${activeProperty.name}. 
+    Analyze the following data and provide 3 key actionable insights. 
+    Data: ${JSON.stringify(dataSummary)}`;
+
+    try {
+      const res = await callGeminiAPI(prompt);
+      setReport(res);
+    } catch (e) {
+      console.error(e);
+      setReport("Failed to generate report. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const avgCompPrice = competitors.length > 0 
+    ? competitors.reduce((acc, c) => acc + (c.price || 0), 0) / competitors.length 
+    : 0;
+  
+  const priceIndex = avgCompPrice > 0 ? (activeProperty.price / avgCompPrice) * 100 : 100;
+
+  return (
+    <div className="space-y-8 animate-fade-in pb-20">
+      {/* Report Header */}
+      <div className="bg-slate-900 p-10 rounded-[48px] border border-slate-800 shadow-2xl relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-indigo-500/10 rounded-full blur-[120px] -mr-64 -mt-64 animate-pulse"></div>
+        <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-xl shadow-indigo-500/20">
+                <FileCheck size={24}/>
+              </div>
+              <h2 className="text-3xl font-black text-white tracking-tight">Intelligence Report</h2>
+            </div>
+            <p className="text-slate-400 text-sm font-bold uppercase tracking-widest flex items-center gap-2">
+              <Building size={14}/> {activeProperty.name} &bull; <Calendar size={14}/> {new Date().toLocaleDateString('en-ID', { month: 'long', year: 'numeric' })}
+            </p>
+          </div>
+          <button 
+            onClick={generateExecutiveReport}
+            disabled={loading}
+            className="group px-8 py-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-[24px] font-black text-xs uppercase tracking-[0.2em] shadow-2xl shadow-indigo-600/30 transition-all flex items-center gap-3 disabled:opacity-50"
+          >
+            {loading ? <Loader size={16} className="animate-spin"/> : <Sparkles size={16} className="group-hover:rotate-12 transition-transform"/>}
+            {loading ? 'Synthesizing Data...' : 'Generate Executive Summary'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-10">
+          <div className="p-6 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-sm">
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Price Index</p>
+            <p className={`text-2xl font-black ${priceIndex > 110 ? 'text-rose-400' : priceIndex < 90 ? 'text-emerald-400' : 'text-indigo-400'}`}>{priceIndex.toFixed(1)}</p>
+            <p className="text-[9px] font-bold text-slate-500 mt-1">Vs Market Average</p>
+          </div>
+          <div className="p-6 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-sm">
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Active Promos</p>
+            <p className="text-2xl font-black text-white">{promotions.filter(p => p.status === 'Active').length}</p>
+            <p className="text-[9px] font-bold text-slate-500 mt-1">Across all OTAs</p>
+          </div>
+          <div className="p-6 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-sm">
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Market Health</p>
+            <p className="text-2xl font-black text-white">{events.length > 5 ? 'High' : 'Moderate'}</p>
+            <p className="text-[9px] font-bold text-slate-500 mt-1">Based on events</p>
+          </div>
+          <div className="p-6 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-sm">
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Audit Score</p>
+            <p className="text-2xl font-black text-indigo-400">92/100</p>
+            <p className="text-[9px] font-bold text-slate-500 mt-1">Latest Content Audit</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mt-12">
+        {/* Main Insights Column */}
+        <div className="lg:col-span-2 space-y-8">
+          {/* Executive Narrative */}
+          {report && (
+            <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm relative overflow-hidden animate-scale-in">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600">
+                  <Sparkles size={20}/>
+                </div>
+                <h3 className="text-xl font-black text-slate-800 tracking-tight">Executive Summary & Strategy</h3>
+              </div>
+              <div className="prose prose-slate max-w-none">
+                <div className="whitespace-pre-line text-sm leading-relaxed text-slate-600 font-medium">
+                  {report}
+                </div>
+              </div>
+              <div className="mt-8 pt-8 border-t border-slate-50 flex justify-between items-center text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                <span>AI Generated Strategy</span>
+                <div className="flex items-center gap-2">
+                  <ThumbsUp size={14} className="cursor-pointer hover:text-indigo-600"/>
+                  <ThumbsDown size={14} className="cursor-pointer hover:text-rose-600"/>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Market Comparison Row */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+             <Card title="Price Positioning">
+                <div className="h-64 mt-4">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={[
+                      { name: 'My Property', price: activeProperty.price, fill: '#6366f1' },
+                      ...competitors.map(c => ({ name: c.name, price: c.price, fill: '#cbd5e1' }))
+                    ].slice(0, 5)}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/>
+                      <XAxis dataKey="name" tick={{fontSize: 9}} hide />
+                      <YAxis tick={{fontSize: 9}} />
+                      <Tooltip 
+                        contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
+                        labelStyle={{ fontWeight: '900', color: '#1e293b' }}
+                      />
+                      <Bar dataKey="price" radius={[8, 8, 0, 0]}>
+                        { [1,2,3,4,5].map((entry, index) => (
+                           <Cell key={`cell-${index}`} fill={index === 0 ? '#6366f1' : '#f1f5f9'} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="mt-4 p-4 bg-slate-50 rounded-2xl">
+                   <p className="text-[10px] font-bold text-slate-500 leading-relaxed uppercase tracking-tight">The property is currently priced {priceIndex > 100 ? `${(priceIndex - 100).toFixed(1)}% above` : `${(100 - priceIndex).toFixed(1)}% below`} market average.</p>
+                </div>
+             </Card>
+
+             <Card title="Upcoming Demand">
+                <div className="space-y-4 h-full">
+                  {events.slice(0, 5).map((event, idx) => (
+                    <div key={idx} className="flex items-center justify-between p-3 bg-white border border-slate-100 rounded-2xl group hover:shadow-md transition-all">
+                      <div className="flex items-center gap-3">
+                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${
+                          event.impact === 'High' ? 'bg-indigo-100 text-indigo-600' : 
+                          event.impact === 'Medium' ? 'bg-amber-100 text-amber-600' : 'bg-slate-100 text-slate-500'
+                        }`}>
+                          {event.impact?.[0]}
+                        </div>
+                        <div>
+                          <p className="text-xs font-black text-slate-800">{event.name}</p>
+                          <p className="text-[9px] font-bold text-slate-400">{event.date}</p>
+                        </div>
+                      </div>
+                      <div className="text-[10px] font-black text-indigo-600 group-hover:translate-x-1 transition-transform">
+                        <ArrowUp size={14}/>
+                      </div>
+                    </div>
+                  ))}
+                  {events.length === 0 && <div className="flex flex-col items-center justify-center py-10 opacity-20"><Calendar size={32}/><p className="text-[10px] font-black">No Events Found</p></div>}
+                </div>
+             </Card>
+          </div>
+
+          {/* Active Promotions Grid */}
+          <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm">
+             <div className="flex items-center justify-between mb-8">
+               <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600">
+                    <Tag size={20}/>
+                  </div>
+                  <h3 className="text-xl font-black text-slate-800 tracking-tight">Active Promotions Analysis</h3>
+               </div>
+               <div className="px-4 py-1.5 bg-indigo-600 text-white rounded-full text-[10px] font-black uppercase tracking-widest">
+                  Live Status
+               </div>
+             </div>
+             
+             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+               {promotions.map((promo, idx) => (
+                 <div key={idx} className="p-6 bg-slate-50 rounded-3xl border border-slate-100 space-y-4">
+                    <div className="flex justify-between items-start">
+                       <h4 className="text-sm font-black text-slate-800 tracking-tight leading-tight">{promo.name}</h4>
+                       <span className="p-1 px-2 bg-emerald-100 text-emerald-600 text-[8px] font-black uppercase rounded-lg">Active</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                       <span className="text-2xl font-black text-slate-900">{promo.discount}%</span>
+                       <span className="text-[10px] font-bold text-slate-400">Off</span>
+                    </div>
+                    <div className="pt-2 flex items-center gap-2">
+                       <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                          <div className="bg-indigo-600 h-full" style={{ width: `${promo.discount}%` }}></div>
+                       </div>
+                    </div>
+                 </div>
+               ))}
+               {promotions.length === 0 && (
+                 <div className="col-span-full py-12 flex flex-col items-center justify-center text-slate-300 border-2 border-dashed border-slate-100 rounded-[36px]">
+                    <Tag size={32} className="mb-2 opacity-20"/>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">No active promotions found</p>
+                 </div>
+               )}
+             </div>
+          </div>
+
+          {/* --- ACTIVE CAMPAIGNS TRACKING --- */}
+          <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm animate-fade-in-up">
+              <div className="flex items-center gap-3 mb-8">
+                  <div className="w-12 h-12 bg-pink-50 rounded-2xl flex items-center justify-center text-pink-600 shadow-sm shadow-pink-100">
+                      <Target size={24}/>
+                  </div>
+                  <div>
+                      <h3 className="text-2xl font-black text-slate-800 tracking-tight">Active Campaigns Status</h3>
+                      <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Promotion & Stay Period Alignment</p>
+                  </div>
+              </div>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {campaigns.filter(c => c.status === 'Active').map((camp, idx) => (
+                      <div key={idx} className="p-8 bg-slate-50 rounded-[40px] border border-slate-100 space-y-5 hover:shadow-2xl transition-all group relative overflow-hidden">
+                          <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/5 rounded-full blur-3xl -mr-16 -mt-16 group-hover:bg-indigo-500/10 transition-all"></div>
+                          <div className="relative z-10">
+                              <div className="flex justify-between items-start mb-4">
+                                  <div className="flex items-center gap-2">
+                                      <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center shadow-sm">
+                                          <Globe size={16} className="text-indigo-500"/>
+                                      </div>
+                                      <h4 className="text-sm font-black text-slate-800 tracking-tight">{camp.name}</h4>
+                                  </div>
+                                  <span className="p-1 px-3 bg-pink-100 text-pink-600 text-[9px] font-black uppercase rounded-full shadow-sm">{camp.platform}</span>
+                              </div>
+                              
+                              <div className="space-y-3">
+                                  <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
+                                      <div className="flex items-center gap-2 mb-1">
+                                          <Calendar size={12} className="text-indigo-400" />
+                                          <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Booking Period</p>
+                                      </div>
+                                      <p className="text-[10px] font-black text-indigo-700">{camp.bookingPeriod || camp.period || 'Not specified'}</p>
+                                  </div>
+                                  <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
+                                      <div className="flex items-center gap-2 mb-1">
+                                          <Clock size={12} className="text-emerald-400" />
+                                          <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Stay Period</p>
+                                      </div>
+                                      <p className="text-[10px] font-black text-emerald-700">{camp.stayPeriod || 'Not specified'}</p>
+                                  </div>
+                              </div>
+                              
+                              <div className="flex justify-between items-end pt-4 border-t border-slate-200 mt-4">
+                                  <div>
+                                      <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Base Disc</p>
+                                      <p className="text-xl font-black text-slate-800 tracking-tight">{camp.discountPct}%</p>
+                                  </div>
+                                  <div className="text-right">
+                                      <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Market</p>
+                                      <p className="text-[10px] font-black text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg">{camp.targetMarket || 'General'}</p>
+                                  </div>
+                              </div>
+                          </div>
+                      </div>
+                  ))}
+                  {campaigns.filter(c => c.status === 'Active').length === 0 && (
+                      <div className="col-span-full py-12 flex flex-col items-center justify-center text-slate-300 border-2 border-dashed border-slate-100 rounded-[36px]">
+                          <Activity size={32} className="mb-2 opacity-20"/>
+                          <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">No active campaigns to track</p>
+                      </div>
+                  )}
+              </div>
+          </div>
+        </div>
+
+        {/* Audit & Competitors Sidebar */}
+        <div className="space-y-8">
+           {/* OTA Content Audit Insights */}
+           <Card title="Audit Summary">
+              <div className="space-y-4">
+                {otaAnalyses.slice(0, 3).map((analysis, idx) => (
+                  <div key={idx} className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-3">
+                    <div className="flex items-center gap-2">
+                       <div className="w-6 h-6 bg-white rounded-lg flex items-center justify-center text-indigo-600 border border-slate-200">
+                          <Globe size={12}/>
+                       </div>
+                       <p className="text-[10px] font-black text-slate-800 uppercase tracking-tight">{analysis.platformAnalyses?.[0]?.platform || 'OTA Audit'}</p>
+                    </div>
+                    <div className="space-y-2">
+                       <p className="text-[9px] font-black text-indigo-400 uppercase tracking-widest">Comparison Summary</p>
+                       <p className="text-xs font-bold text-slate-600 line-clamp-3 leading-relaxed">
+                         {analysis.comparisonSummary || "Audit analysis complete."}
+                       </p>
+                    </div>
+                    <div className="space-y-2 pt-2 border-t border-slate-100">
+                       <p className="text-[9px] font-black text-emerald-500 uppercase tracking-widest flex items-center gap-1">
+                         <Sparkles size={10}/> Strategic Improvement Idea
+                       </p>
+                       <p className="text-[10px] font-bold text-slate-500 leading-relaxed italic">
+                         {analysis.strategicIdeas || "No specific ideas generated."}
+                       </p>
+                    </div>
+                    <button className="text-[9px] font-black text-indigo-600 uppercase hover:underline pt-2">Full Audit Report &rarr;</button>
+                  </div>
+                ))}
+                {otaAnalyses.length === 0 && (
+                  <div className="flex flex-col items-center justify-center py-10 opacity-20"><FileSearch size={32}/><p className="text-[10px] font-black">No Audits Performed</p></div>
+                )}
+              </div>
+           </Card>
+
+           {/* Competitor Price Board */}
+           <div className="bg-white p-8 rounded-[48px] border border-slate-100 shadow-sm space-y-6">
+              <div className="space-y-1">
+                 <h3 className="text-lg font-black text-slate-800 tracking-tight">CompSet Board</h3>
+                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Real-time Rates</p>
+              </div>
+              <div className="space-y-3">
+                {competitors.map((comp, idx) => (
+                  <div key={idx} className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl">
+                    <div className="flex items-center gap-3">
+                       <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center text-slate-400 shadow-sm font-black text-[10px]">
+                          {idx + 1}
+                       </div>
+                       <p className="text-xs font-black text-slate-700 truncate w-24 lg:w-32">{comp.name}</p>
+                    </div>
+                    <div className="text-right">
+                       <p className="text-xs font-black text-slate-900">Rp {comp.price?.toLocaleString()}</p>
+                       <p className={`text-[8px] font-black uppercase ${comp.price > activeProperty.price ? 'text-emerald-500' : 'text-rose-500'}`}>
+                          {comp.price > activeProperty.price ? 'Higher' : 'Lower'}
+                       </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <button className="w-full py-4 bg-slate-100 text-slate-500 text-[10px] font-black uppercase tracking-[0.2em] rounded-2xl hover:bg-slate-200 transition-all">
+                Download PDF Board
+              </button>
+           </div>
+
+           {/* Quick Actions / Download */}
+           <div className="p-10 bg-indigo-600 rounded-[48px] text-white shadow-2xl shadow-indigo-200 relative overflow-hidden group">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full -mr-10 -mt-10 blur-2xl group-hover:scale-150 transition-transform duration-700"></div>
+              <h3 className="text-xl font-black tracking-tight mb-2 relative z-10">Export Manager Report</h3>
+              <p className="text-indigo-100 text-xs font-bold leading-relaxed mb-6 relative z-10">Download a full PDF summary of all market intelligence and pricing data.</p>
+              <button 
+                onClick={() => alert("Report generation started...")}
+                className="w-full py-4 bg-white text-indigo-600 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:shadow-xl transition-all relative z-10"
+              >
+                Compile PDF Report
+              </button>
+           </div>
+        </div>
+      </div>
+    </div>
+  );
 };
 
-const AdminView: React.FC<{ competitors: Competitor[], setCompetitors: React.Dispatch<React.SetStateAction<Competitor[]>> }> = ({ competitors, setCompetitors }) => {
+const AdminView: React.FC<{ 
+  competitors: Competitor[], 
+  setCompetitors: React.Dispatch<React.SetStateAction<Competitor[]>>,
+  myProperties: MyProperty[],
+  setMyProperties: React.Dispatch<React.SetStateAction<MyProperty[]>>,
+  activePropertyId: string,
+  setActivePropertyId: (id: string) => void
+}> = ({ competitors, setCompetitors, myProperties, setMyProperties, activePropertyId, setActivePropertyId }) => {
     const [name, setName] = useState("");
+    const [newProp, setNewProp] = useState<Partial<MyProperty>>({ name: "", price: 0, rating: 0, url: "" });
+
+    const handleAddProperty = () => {
+      if (newProp.name && newProp.price) {
+        const prop: MyProperty = {
+          id: `prop-${Date.now()}`,
+          name: newProp.name,
+          price: Number(newProp.price),
+          rating: Number(newProp.rating) || 0,
+          url: newProp.url || "",
+          competitors: []
+        };
+        setMyProperties([...myProperties, prop]);
+        setActivePropertyId(prop.id);
+        setNewProp({ name: "", price: 0, rating: 0, url: "" });
+      }
+    };
+
+    const handleUpdateActiveProperty = (updates: Partial<MyProperty>) => {
+      setMyProperties(myProperties.map(p => p.id === activePropertyId ? { ...p, ...updates } : p));
+    };
+
+    const handleDeleteProperty = (id: string) => {
+      if (myProperties.length > 1) {
+        if (confirm("Hapus properti ini? Semua data kompetitor terkait akan hilang.")) {
+          const filtered = myProperties.filter(p => p.id !== id);
+          setMyProperties(filtered);
+          if (activePropertyId === id) {
+            setActivePropertyId(filtered[0].id);
+          }
+        }
+      } else {
+        alert("Anda harus memiliki setidaknya satu properti.");
+      }
+    };
+
+    const activeProp = myProperties.find(p => p.id === activePropertyId)!;
+
     return (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 animate-fade-in"><Card title="Competitor Set Config"><div className="flex gap-2 mb-6"><input className="flex-1 border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold" placeholder="Competitor Name" value={name} onChange={e=>setName(e.target.value)} /><button onClick={()=>{ if(name) setCompetitors([...competitors, {id: Date.now(), name, price: 0, rating: 4, parity: 'N/A'}]); setName(""); }} className="bg-indigo-600 text-white px-6 rounded-xl font-black text-xs uppercase transition-colors hover:bg-indigo-700">Add</button></div><div className="space-y-2">{competitors.map(c => (<div key={c.id} className="flex justify-between items-center p-4 bg-slate-50 rounded-2xl border border-slate-100"><span className="font-bold text-slate-700">{c.name}</span><button onClick={()=>setCompetitors(competitors.filter(x=>x.id!==c.id))} className="text-red-400 hover:text-red-600 transition-colors"><Trash2 size={16}/></button></div>))}</div></Card><Card title="System Connectivity"><div className="space-y-4">{[{n: 'PMS Integration (Opera)', s: 'Connected', i: Server}, {n: 'Channel Manager (SiteMinder)', s: 'Connected', i: Globe}, {n: 'Reputation Manager', s: 'Syncing...', i: Target}].map((sys, i) => (<div key={i} className="flex justify-between items-center p-4 bg-slate-50 rounded-2xl shadow-sm border border-slate-100/50"><div className="flex items-center gap-3"><sys.i size={18} className="text-slate-400"/><span className="text-sm font-bold text-slate-700">{sys.n}</span></div><span className="text-[10px] font-black uppercase text-emerald-500">{sys.s}</span></div>))}</div></Card></div>
+        <div className="space-y-8 animate-fade-in">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div className="space-y-6">
+              <Card title="Add New Property">
+                <div className="space-y-4">
+                  <input 
+                    className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                    placeholder="Property Name" 
+                    value={newProp.name} 
+                    onChange={e=>setNewProp({...newProp, name: e.target.value})} 
+                  />
+                  <div className="grid grid-cols-2 gap-4">
+                    <input 
+                      type="number"
+                      className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                      placeholder="Base Price (IDR)" 
+                      value={newProp.price || ""} 
+                      onChange={e=>setNewProp({...newProp, price: Number(e.target.value)})} 
+                    />
+                    <input 
+                      type="number"
+                      step="0.1"
+                      className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                      placeholder="Rating (1-5)" 
+                      value={newProp.rating || ""} 
+                      onChange={e=>setNewProp({...newProp, rating: Number(e.target.value)})} 
+                    />
+                  </div>
+                  <input 
+                    className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                    placeholder="Booking.com URL" 
+                    value={newProp.url} 
+                    onChange={e=>setNewProp({...newProp, url: e.target.value})} 
+                  />
+                  <button 
+                    onClick={handleAddProperty}
+                    className="w-full bg-indigo-600 text-white py-3 rounded-xl font-black text-xs uppercase transition-colors hover:bg-indigo-700"
+                  >
+                    Add Property
+                  </button>
+                </div>
+              </Card>
+
+              <Card title="Active Property Settings">
+                <div className="space-y-4">
+                  <div className="p-4 bg-indigo-50 rounded-2xl border border-indigo-100 mb-4">
+                    <p className="text-[10px] font-black text-indigo-600 uppercase tracking-widest mb-1">Currently Editing</p>
+                    <h4 className="font-black text-slate-800">{activeProp.name}</h4>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Property Name</label>
+                    <input 
+                      className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                      value={activeProp.name} 
+                      onChange={e=>handleUpdateActiveProperty({name: e.target.value})} 
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Base Price</label>
+                      <input 
+                        type="number"
+                        className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                        value={activeProp.price} 
+                        onChange={e=>handleUpdateActiveProperty({price: Number(e.target.value)})} 
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Rating</label>
+                      <input 
+                        type="number"
+                        step="0.1"
+                        className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                        value={activeProp.rating} 
+                        onChange={e=>handleUpdateActiveProperty({rating: Number(e.target.value)})} 
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Booking.com URL</label>
+                    <input 
+                      className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                      value={activeProp.url || ""} 
+                      onChange={e=>handleUpdateActiveProperty({url: e.target.value})} 
+                    />
+                  </div>
+                </div>
+              </Card>
+            </div>
+
+            <div className="space-y-6">
+              <Card title="Property List">
+                <div className="space-y-2">
+                  {myProperties.map(p => (
+                    <div key={p.id} className={`flex justify-between items-center p-4 rounded-2xl border transition-all ${activePropertyId === p.id ? 'bg-indigo-50 border-indigo-100 shadow-sm' : 'bg-slate-50 border-slate-100'}`}>
+                      <div className="flex items-center gap-3">
+                        <Building size={16} className={activePropertyId === p.id ? 'text-indigo-600' : 'text-slate-400'}/>
+                        <div>
+                          <span className={`font-bold text-sm block ${activePropertyId === p.id ? 'text-indigo-700' : 'text-slate-700'}`}>{p.name}</span>
+                          <span className="text-[9px] text-slate-400 font-bold">Rp {(p.price || 0).toLocaleString()} • ★ {p.rating}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {activePropertyId !== p.id && (
+                          <button onClick={() => setActivePropertyId(p.id)} className="text-[10px] font-black text-indigo-600 uppercase hover:underline">Switch</button>
+                        )}
+                        <button onClick={()=>handleDeleteProperty(p.id)} className="text-red-400 hover:text-red-600 transition-colors"><Trash2 size={16}/></button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+
+              <Card title="Competitor Set Config (Active Property)">
+                <div className="flex gap-2 mb-6">
+                  <input 
+                    className="flex-1 border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                    placeholder="Competitor Name" 
+                    value={name} 
+                    onChange={e=>setName(e.target.value)} 
+                  />
+                  <button 
+                    onClick={()=>{ if(name) setCompetitors([...competitors, {id: Date.now(), name, price: 0, rating: 4, parity: 'Lower'}]); setName(""); }} 
+                    className="bg-indigo-600 text-white px-6 rounded-xl font-black text-xs uppercase transition-colors hover:bg-indigo-700"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {competitors.map(c => (
+                    <div key={c.id} className="flex justify-between items-center p-4 bg-slate-50 rounded-2xl border border-slate-100">
+                      <span className="font-bold text-slate-700 text-sm">{c.name}</span>
+                      <button onClick={()=>setCompetitors(competitors.filter(x=>x.id!==c.id))} className="text-red-400 hover:text-red-600 transition-colors"><Trash2 size={16}/></button>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
+          </div>
+        </div>
     );
 };
 

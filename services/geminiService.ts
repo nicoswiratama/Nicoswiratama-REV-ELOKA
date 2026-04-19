@@ -1,22 +1,17 @@
 
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
 
 // Initialize the Gemini AI client
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 /**
  * Calls the Gemini API to generate content based on a prompt and system instruction.
- * 
- * @param prompt The user prompt to send to the model.
- * @param systemInstruction Optional system instruction to guide the model's behavior.
- * @returns The generated text response.
  */
 export const callGeminiAPI = async (
   prompt: string, 
   systemInstruction: string = "You are a Hotel Revenue Management Expert AI."
 ): Promise<string> => {
   try {
-    // Fixed: Use gemini-3-flash-preview for basic text tasks as per coding guidelines
     const response = await ai.models.generateContent({
       model: 'gemini-3-flash-preview',
       contents: prompt,
@@ -29,5 +24,32 @@ export const callGeminiAPI = async (
   } catch (error) {
     console.error("Gemini API Error:", error);
     return "Terjadi kesalahan koneksi AI. Silakan coba lagi.";
+  }
+};
+
+/**
+ * Calls the Gemini API and expects a JSON response.
+ */
+export const callGeminiJSON = async (
+  prompt: string,
+  responseSchema: any,
+  systemInstruction: string = "You are a Hotel Revenue Management Expert AI. Return only valid JSON."
+): Promise<any> => {
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-3-flash-preview',
+      contents: prompt,
+      config: {
+        systemInstruction: systemInstruction,
+        responseMimeType: "application/json",
+        responseSchema: responseSchema,
+      }
+    });
+    
+    const text = response.text || "{}";
+    return JSON.parse(text);
+  } catch (error) {
+    console.error("Gemini JSON API Error:", error);
+    throw error;
   }
 };
