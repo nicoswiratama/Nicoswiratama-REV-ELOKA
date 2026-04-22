@@ -50,16 +50,15 @@ export interface CampaignProperty {
   id: string;
   name: string;
   roomTypes?: string[];
-  baseAdr: number; // Base Rate / Cost Rate
-  sellingPrice: number; // New: Harga Jual Public
+  barRate: number; // BAR Rate
+  currentSellingRate: number; // Current Selling Rate
   currentOccupancy: number; // Forecast Occupancy for Campaign Period
-  nettAdrFloor: number;
+  totalRooms: number; // Jumlah Kamar
   hasGroupBooking: boolean;
   hasOOO: boolean;
   competitorRate: number;
   // PMS Factors
   currentOcc?: number;
-  currentArr?: number;
 }
 
 export interface OtaPerformance {
@@ -127,6 +126,9 @@ export interface AnalysisResult {
     occupancyUplift: number;
     targetOcc?: number;
     targetArr?: number;
+    totalInventory?: number;
+    currentSellingRate?: number;
+    roomsToFillForIdeal?: number;
   };
   aiAdvice?: string;
   isLoadingAi?: boolean;
@@ -156,7 +158,10 @@ export interface MyProperty {
   name: string;
   price: number;
   rating: number;
+  totalRooms: number; // Jumlah Kamar
   url?: string;
+  targetOcc?: number;
+  targetArr?: number;
   competitors: Competitor[];
 }
 
@@ -171,4 +176,37 @@ export interface ProductionReport {
   roi: number; // Return on Investment %
   verdict: 'SUCCESS' | 'UNDERPERFORM' | 'WARNING';
   aiSummary: string;
+}
+
+export interface OtaCheckerItem {
+  id: string;
+  category: string;
+  item: string;
+  dateChecker: string;
+  notes: string;
+  status: boolean;
+  pic: string;
+  deadline: string;
+}
+
+export interface OtaCheckerPlatform {
+  platform: string;
+  items: OtaCheckerItem[];
+}
+
+export interface OtaCheckerHistory {
+  id: string;
+  date: string;
+  data: OtaCheckerPlatform[];
+}
+
+export interface PropertyRuleNote {
+  id: string;
+  propertyId: string;
+  type: 'Rule' | 'Note' | 'MOM';
+  title: string;
+  content: string;
+  date: string;
+  monthYear: string;
+  isArchived: boolean;
 }

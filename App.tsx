@@ -100,7 +100,11 @@ import {
   CampaignLog, 
   ProductionReport,
   MyProperty,
-  OTAAnalysis
+  OTAAnalysis,
+  OtaCheckerItem,
+  OtaCheckerPlatform,
+  OtaCheckerHistory,
+  PropertyRuleNote
 } from './types';
 
 // --- DATA PERSISTENCE HELPER ---
@@ -162,6 +166,7 @@ const initialMyProperties: MyProperty[] = [
     name: 'Grand Luxury Bali', 
     price: 1250000, 
     rating: 4.8, 
+    totalRooms: 50,
     url: 'https://booking.com/grand-luxury-bali',
     competitors: initialCompetitorData 
   }
@@ -174,8 +179,8 @@ const restrictionsData = [
 ];
 
 const initialCampaignProperties: CampaignProperty[] = [
-  { id: 'P01', name: 'Grand Hotel Meru', roomTypes: ['Deluxe', 'Suite'], baseAdr: 1200000, sellingPrice: 1450000, currentOccupancy: 85, nettAdrFloor: 850000, hasGroupBooking: true, hasOOO: false, competitorRate: 1100000 },
-  { id: 'P02', name: 'Villa Bali Sunset', roomTypes: ['1BR Pool'], baseAdr: 2500000, sellingPrice: 2800000, currentOccupancy: 45, nettAdrFloor: 1800000, hasGroupBooking: false, hasOOO: false, competitorRate: 2600000 }
+  { id: 'P01', name: 'Grand Hotel Meru', roomTypes: ['Deluxe', 'Suite'], barRate: 1200000, currentSellingRate: 1450000, currentOccupancy: 85, totalRooms: 100, hasGroupBooking: true, hasOOO: false, competitorRate: 1100000 },
+  { id: 'P02', name: 'Villa Bali Sunset', roomTypes: ['1BR Pool'], barRate: 2500000, currentSellingRate: 2800000, currentOccupancy: 45, totalRooms: 20, hasGroupBooking: false, hasOOO: false, competitorRate: 2600000 }
 ];
 
 const getInitialPricingRecommendations = () => {
@@ -214,6 +219,18 @@ const getInitialPricingRecommendations = () => {
     },
   ];
 };
+
+const DEFAULT_CHECKLIST_ITEMS: OtaCheckerItem[] = [
+  { id: '1', category: 'Content', item: 'Foto (quality, update, positioning)', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+  { id: '2', category: 'Content', item: 'Description', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+  { id: '3', category: 'Content', item: 'Tagging', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+  { id: '4', category: 'Content', item: 'Amenities', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+  { id: '5', category: 'Content', item: 'Room naming', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+  { id: '6', category: 'Promotion', item: 'Campaign aktif', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+  { id: '7', category: 'Promotion', item: 'Diskon', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+  { id: '8', category: 'Promotion', item: 'Flash sale', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+  { id: '9', category: 'Promotion', item: 'ROI promo', dateChecker: '', notes: '', status: false, pic: '', deadline: '' },
+];
 
 const pricingRecommendations = getInitialPricingRecommendations();
 
@@ -307,8 +324,15 @@ const CampaignView: React.FC = () => {
     const nextMonth = () => setCalendarViewDate(new Date(calendarViewDate.getFullYear(), calendarViewDate.getMonth() + 1, 1));
 
     // Temp Form States
-    const [newProp, setNewProp] = useState<Partial<CampaignProperty>>({});
+    const [newProp, setNewProp] = useState<Partial<CampaignProperty>>({
+        name: "",
+        barRate: 0,
+        currentSellingRate: 0,
+        currentOccupancy: 0,
+        totalRooms: 0
+    });
     const [manualCamp, setManualCamp] = useState<Partial<Campaign>>({
+        name: '',
         platform: 'Agoda',
         discountPct: 20,
         extraCommissionPct: 0,
@@ -474,6 +498,7 @@ Terima kasih.`;
             setShowManualModal(false);
             
             setManualCamp({
+                name: '',
                 platform: 'Agoda',
                 discountPct: 20,
                 extraCommissionPct: 0,
@@ -504,40 +529,49 @@ Terima kasih.`;
         setIsProcessing(true);
         
         const processed = campaignProps.map(prop => {
-            const sellPrice = prop.sellingPrice || prop.baseAdr;
+            const barRate = prop.barRate;
+            const currentSelling = prop.currentSellingRate;
+            const totalInventory = prop.totalRooms || 1;
             
-            // Basic Discount
-            let runningPrice = sellPrice * (1 - (activeCampaign.discountPct / 100));
+            // Basic Discount from BAR
+            let runningPrice = barRate * (1 - (activeCampaign.discountPct / 100));
             
-            // Stacking Logic (Additive or Multiplicative - usually multiplicative in OTAs)
+            // Stacking Logic
             if (activeCampaign.isStacking) {
                 runningPrice = runningPrice * (1 - ((activeCampaign.stackingDiscount || 0) / 100));
             }
             
-            // Member/Mobile Stacking (Estimated weights if enabled)
-            if (activeCampaign.isStackableWithMember) runningPrice = runningPrice * 0.90; // Approx 10%
-            if (activeCampaign.isStackableWithMobile) runningPrice = runningPrice * 0.90; // Approx 10%
+            // Member/Mobile Stacking
+            if (activeCampaign.isStackableWithMember) runningPrice = runningPrice * 0.90;
+            if (activeCampaign.isStackableWithMobile) runningPrice = runningPrice * 0.90;
+            
+            const campaignPrice = runningPrice;
+            const isLowerThanSelling = campaignPrice < currentSelling;
+            const priceDiff = currentSelling - campaignPrice;
             
             const totalComm = 0.18 + ((activeCampaign.extraCommissionPct || 0) / 100);
-            const finalNett = runningPrice - (runningPrice * totalComm);
+            const finalNett = campaignPrice - (campaignPrice * totalComm);
             
             // Decision Factors
-            const isProfitable = finalNett >= prop.nettAdrFloor;
             const occFactor = (prop.currentOccupancy + (activeCampaign.pmsTargetOcc || 0)) / 2;
-            const needsVolume = occFactor < 60; // PMS Factor: if forecast occ is low, we need volume
+            const needsVolume = occFactor < 70; 
+            
+            // Ideal occupancy target (let's say 85%)
+            const idealOcc = 85;
+            const roomsToFillForIdeal = Math.max(0, Math.round((idealOcc - occFactor) / 100 * totalInventory));
             
             let decision = 'TOLAK';
             let score = 30;
             
-            if (isProfitable && needsVolume) {
+            if (isLowerThanSelling && needsVolume) {
                 decision = 'JOIN';
                 score = 95;
-            } else if (isProfitable && !needsVolume) {
+            } else if (isLowerThanSelling && !needsVolume) {
                 decision = 'PERTIMBANGKAN';
-                score = 70;
-            } else if (!isProfitable && needsVolume) {
-                decision = 'PERTIMBANGKAN';
-                score = 55;
+                score = 65;
+            } else if (!isLowerThanSelling) {
+                decision = 'TOLAK';
+                score = 40;
             }
 
             return {
@@ -547,49 +581,86 @@ Terima kasih.`;
                 score,
                 riskLevel: score > 80 ? 'Low' : score > 50 ? 'Medium' : 'High',
                 reasons: [
-                    isProfitable ? 'Nett ADR above target floor' : 'Nett ADR drops below floor',
-                    needsVolume ? 'High vacancy - needs booking volume' : 'Moderate occupancy - prioritize rate',
-                    activeCampaign.isStacking ? 'Multiple discounts active (Stacking)' : 'Simple discount structure'
+                    `BAR Rp ${barRate.toLocaleString()} - ${activeCampaign.discountPct}% = Rp ${Math.round(campaignPrice).toLocaleString()}`,
+                    isLowerThanSelling 
+                        ? `Campaign price is Rp ${Math.round(priceDiff).toLocaleString()} CHEAPER than Selling Rate (Rp ${currentSelling.toLocaleString()})` 
+                        : `Campaign price is HIGHER than current Selling Rate`,
+                    `Current Occ: ${prop.currentOccupancy}% • Target ideal Occ: ${idealOcc}%`,
+                    `Needs ${roomsToFillForIdeal} more rooms to reach ${idealOcc}% occupancy`
                 ],
                 financials: {
-                    baseAdr: sellPrice,
+                    baseAdr: barRate,
                     finalNettAdr: finalNett,
-                    adrDropPct: parseFloat((((sellPrice - finalNett)/sellPrice)*100).toFixed(1)),
-                    isProfitable,
-                    revenuePotential: finalNett * 20,
+                    adrDropPct: parseFloat((((barRate - finalNett)/barRate)*100).toFixed(1)),
+                    isProfitable: isLowerThanSelling,
+                    revenuePotential: finalNett * roomsToFillForIdeal,
                     occupancyUplift: needsVolume ? 25 : 10,
                     targetOcc: activeCampaign.pmsTargetOcc,
-                    targetArr: activeCampaign.pmsTargetArr
+                    targetArr: activeCampaign.pmsTargetArr,
+                    totalInventory,
+                    currentSellingRate: currentSelling,
+                    roomsToFillForIdeal
                 }
             };
         });
 
         try {
-            const prompt = `Analisis strategis campaign ${activeCampaign.name} (${activeCampaign.discountPct}% off). 
-            Target Market: ${activeCampaign.targetMarket || 'General'}.
-            OTA Strategy: ${activeCampaign.platformStrategy || 'Not specified'}.
-            Booking Period: ${activeCampaign.bookingPeriod || 'N/A'}.
-            Stay Period: ${activeCampaign.stayPeriod || 'N/A'}.
-            Terms & Conditions: ${activeCampaign.termsConditions || 'No specific terms'}.
-            Faktor Stacking: ${activeCampaign.isStackableWithMember ? 'Member' : ''} ${activeCampaign.isStackableWithMobile ? 'Mobile' : ''}.
-            Input PMS Target: Occ ${activeCampaign.pmsTargetOcc}%, ARR Rp ${activeCampaign.pmsTargetArr}.
+            const prompt = `Analisis strategis campaign ${activeCampaign.name} (${activeCampaign.discountPct}% off dari BAR). 
             
-            Tugas: Berikan rekomendasi apakah harus join atau tidak dengan format Markdown yang rapi:
+            Informasi Campaign:
+            - Platform: ${activeCampaign.platform}
+            - Target Market: ${activeCampaign.targetMarket || 'General'}
+            - OTA Strategy Support: ${activeCampaign.platformStrategy || 'N/A'}
+            - Terms & Conditions: ${activeCampaign.termsConditions || 'N/A'}
+            - PMS Target Occ: ${activeCampaign.pmsTargetOcc || 0}%
+            - PMS Target ARR: Rp ${(activeCampaign.pmsTargetArr || 0).toLocaleString()}
+            - Booking Period: ${activeCampaign.bookingPeriod || 'N/A'}
+            - Stay Period: ${activeCampaign.stayPeriod || 'N/A'}
             
-            ### 1. Ringkasan Strategis
-            (Satu paragraf singkat penentu join/tidak. Pertimbangkan T&C seperti "10+1 free night" jika ada).
+            Data Properti:
+            ${campaignProps.map(p => `
+            - ${p.name}:
+              * Inventory: ${p.totalRooms} Rooms
+              * Current BAR: Rp ${p.barRate.toLocaleString()}
+              * Current Selling: Rp ${p.currentSellingRate.toLocaleString()}
+              * Current Forecast Occ: ${p.currentOccupancy}%
+            `).join('\n')}
+
+            Analisa Harga & Volume Properti:
+            ${processed.map(p => `
+            - ${p.propertyName}:
+              * Estimated Campaign Selling Price (Nett-adjusted): Rp ${Math.round(p.financials.finalNettAdr / 0.8).toLocaleString()}
+              * Decision: ${p.decision}
+              * Price Comparison: Price is ${p.decision === 'JOIN' ? 'Lower' : 'Higher'} than Database Selling Rate
+              * Rooms needed for 85% Occ: ${p.financials.roomsToFillForIdeal} rooms.
+            `).join('\n')}
             
-            ### 2. Analisa Market Fit
-            (Bagaimana campaign ini cocok dengan target market: **${activeCampaign.targetMarket || 'General'}**)
+            Tugas: Sebagai Chief Revenue Officer (CRO), berikan analisa mendalam mengintegrasikan data Campaign dan Properti:
+            1. Perhitungan detail BAR - Discount vs Database Selling Rate.
+            2. Analisis kesesuaian Target Market (${activeCampaign.targetMarket}) dengan Strategy Support (${activeCampaign.platformStrategy}) dan T&C campaign.
+            3. Analisis pencapaian target PMS (Occ: ${activeCampaign.pmsTargetOcc}%, ARR: Rp ${activeCampaign.pmsTargetArr?.toLocaleString()}). Apakah campaign ini membantu mencapai target tersebut?
+            4. Kondisi okupansi vs target ideal (85%). Berikan angka spesifik berapa KAMAR LAGI yang harus diisi untuk mencapai okupansi ideal tersebut.
+            5. Sarankan strategi tambahan (CRO perspective) yang dibutuhkan untuk memaksimalkan yield dan mengisi sisa kamar.
             
-            ### 3. Analisa Profitabilitas vs Volume
-            (Pertimbangan net revenue balance setelah diskon dan T&C)
+            Format Markdown:
             
-            ### 4. Action Items
-            * Point strategis 1
-            * Point strategis 2`;
+            ### 1. Strategic Pricing & PMS Analysis
+            (Analisa harga vs selling rate dan perbandingannya dengan target PMS ARR/Occ)
             
-            const aiAdvice = await callGeminiAPI(prompt, "You are a Chief Revenue Officer with expertise in PMS data integration, OTA target market alignment, campaign stacking logic, and contract T&C analysis.");
+            ### 2. Market & Strategy Alignment
+            (Analisa Target Market vs Strategy Support OTA dan T&C Campaign)
+            
+            ### 3. Inventory & Occupancy Target
+            (Berapa kamar lagi yang harus diisi untuk menyentuh okupansi ideal 85%)
+            
+            ### 4. CRO Executive Recommendations
+            (Strategi tambahan untuk mencapai target dan optimasi profit)
+            
+            ### 5. Implementation Action Plan
+            * [ ] Item 1
+            * [ ] Item 2`;
+            
+            const aiAdvice = await callGeminiAPI(prompt, "You are a Chief Revenue Officer (CRO) specializing in inventory management and profit optimization.");
             
             const resultsWithAi = processed.map(res => ({
                 ...res,
@@ -605,17 +676,17 @@ Terima kasih.`;
     };
 
     const saveProperty = () => {
-        if (newProp.name && newProp.sellingPrice && newProp.nettAdrFloor) {
+        if (newProp.name && newProp.barRate && newProp.currentSellingRate && newProp.totalRooms) {
             if (editingPropId) {
                 setCampaignProps(campaignProps.map(p => p.id === editingPropId ? { ...p, ...newProp } as CampaignProperty : p));
             } else {
                 const p: CampaignProperty = {
                     id: `P${Date.now()}`,
                     name: newProp.name!,
-                    sellingPrice: newProp.sellingPrice!,
+                    barRate: newProp.barRate!,
+                    currentSellingRate: newProp.currentSellingRate!,
                     currentOccupancy: newProp.currentOccupancy || 0,
-                    nettAdrFloor: newProp.nettAdrFloor!,
-                    baseAdr: newProp.sellingPrice!,
+                    totalRooms: newProp.totalRooms!,
                     hasGroupBooking: false,
                     hasOOO: false,
                     competitorRate: 0,
@@ -625,9 +696,15 @@ Terima kasih.`;
             }
             setShowAddModal(false);
             setEditingPropId(null);
-            setNewProp({});
+            setNewProp({
+                name: "",
+                barRate: 0,
+                currentSellingRate: 0,
+                currentOccupancy: 0,
+                totalRooms: 0
+            });
         } else {
-            alert("Mohon lengkapi nama properti, harga jual, dan batas harga nett.");
+            alert("Mohon lengkapi nama properti, BAR rate, harga jual, dan jumlah kamar.");
         }
     };
 
@@ -697,9 +774,9 @@ Terima kasih.`;
                                         </div>
                                     </div>
                                     <div className="text-xs text-slate-500 space-y-1 mt-3">
-                                        <div className="flex justify-between"><span>Public Price:</span> <span className="font-black text-slate-800">Rp {(p.sellingPrice || 0).toLocaleString()}</span></div>
-                                        <div className="flex justify-between"><span>PMS Today ARR:</span> <span className="font-black text-indigo-500">Rp {(p.currentArr || 0).toLocaleString()}</span></div>
-                                        <div className="flex justify-between"><span>ADR Floor:</span> <span className="font-black text-rose-500">Rp {(p.nettAdrFloor || 0).toLocaleString()}</span></div>
+                                        <div className="flex justify-between"><span>BAR Rate:</span> <span className="font-black text-slate-800">Rp {(p.barRate || 0).toLocaleString()}</span></div>
+                                        <div className="flex justify-between"><span>Selling Rate:</span> <span className="font-black text-indigo-500">Rp {(p.currentSellingRate || 0).toLocaleString()}</span></div>
+                                        <div className="flex justify-between"><span>Total Rooms:</span> <span className="font-black text-slate-600">{p.totalRooms}</span></div>
                                         <div className="pt-2 border-t border-slate-50 mt-2 flex justify-between">
                                             <span className="text-[10px] uppercase font-bold tracking-tighter">PMS Occ:</span>
                                             <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${p.currentOccupancy > 75 ? 'bg-emerald-100 text-emerald-700' : 'bg-orange-100 text-orange-700'}`}>{p.currentOccupancy}%</span>
@@ -822,25 +899,38 @@ Terima kasih.`;
 
                                     <div className="grid grid-cols-2 gap-4 mb-6">
                                         <div className="bg-white/60 p-4 rounded-2xl border border-slate-100">
-                                            <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Estimated Nett ADR</p>
+                                            <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Estimated Nett ADR (After Comm)</p>
                                             <p className="text-sm font-black text-slate-800">Rp {(res.financials.finalNettAdr || 0).toLocaleString()}</p>
                                         </div>
                                         <div className="bg-white/60 p-4 rounded-2xl border border-slate-100">
-                                            <p className="text-[8px] font-black text-slate-400 uppercase mb-1">ADR Dilution</p>
-                                            <p className={`text-sm font-black ${res.financials.adrDropPct > 20 ? 'text-rose-500' : 'text-slate-800'}`}>{res.financials.adrDropPct}%</p>
+                                            <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Inventory Strategy</p>
+                                            <p className="text-sm font-black text-indigo-600">Fill {res.financials.roomsToFillForIdeal || 0} Rooms</p>
                                         </div>
-                                        {res.financials.targetOcc && (
-                                            <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 col-span-2 flex justify-between items-center text-white">
+                                        
+                                        <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 col-span-2 space-y-3 text-white">
+                                            <div className="flex justify-between items-center pb-2 border-b border-slate-800">
                                                 <div>
-                                                    <p className="text-[7px] font-black text-slate-500 uppercase">PMS Targets</p>
-                                                    <p className="text-[9px] font-bold">Join if Occ {"<"} {res.financials.targetOcc}%</p>
+                                                    <p className="text-[7px] font-black text-slate-500 uppercase">Calculation (BAR - Disc)</p>
+                                                    <p className="text-xs font-black">Rp {Math.round(res.financials.baseAdr * (1 - (activeCampaign?.discountPct || 0)/100)).toLocaleString()}</p>
                                                 </div>
                                                 <div className="text-right">
-                                                    <p className="text-xs font-black">Rp {res.financials.targetArr?.toLocaleString()}</p>
-                                                    <p className="text-[7px] font-black text-slate-500 uppercase">Target ARR</p>
+                                                    <p className="text-[7px] font-black text-slate-500 uppercase">Target Fill (to 85%)</p>
+                                                    <p className="text-xs font-black">{res.financials.roomsToFillForIdeal} / {res.financials.totalInventory} Rooms</p>
                                                 </div>
                                             </div>
-                                        )}
+                                            <div className="flex justify-between items-center">
+                                                <div>
+                                                    <p className="text-[7px] font-black text-slate-500 uppercase">Database Selling Rate</p>
+                                                    <p className="text-xs font-black text-indigo-300">Rp {res.financials.currentSellingRate?.toLocaleString()}</p>
+                                                </div>
+                                                <div className="text-right">
+                                                    <p className="text-[7px] font-black text-slate-500 uppercase">Price Variance</p>
+                                                    <p className={`text-xs font-black ${res.decision === 'JOIN' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                                        {res.decision === 'JOIN' ? 'Lower' : 'Higher'} than Selling
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
 
                                     <div className="space-y-2">
@@ -1115,11 +1205,13 @@ Terima kasih.`;
                         <div className="space-y-6">
                             <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Property Name</label><input type="text" value={newProp.name || ""} onChange={(e)=>setNewProp({...newProp, name: e.target.value})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Resort Name"/></div>
                             <div className="grid grid-cols-2 gap-6">
-                                <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Public Sell Rate</label><input type="number" value={newProp.sellingPrice || ""} onChange={(e)=>setNewProp({...newProp, sellingPrice: parseInt(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Rp"/></div>
-                                <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Forecast Occ %</label><input type="number" value={newProp.currentOccupancy || ""} onChange={(e)=>setNewProp({...newProp, currentOccupancy: parseInt(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="%"/></div>
+                                <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">BAR Rate</label><input type="number" value={newProp.barRate || ""} onChange={(e)=>setNewProp({...newProp, barRate: Number(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Rp"/></div>
+                                <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Selling Rate</label><input type="number" value={newProp.currentSellingRate || ""} onChange={(e)=>setNewProp({...newProp, currentSellingRate: Number(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Rp"/></div>
                             </div>
-                            <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Today's ARR (Rp)</label><input type="number" value={newProp.currentArr || ""} onChange={(e)=>setNewProp({...newProp, currentArr: parseInt(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Input ARR dari PMS"/></div>
-                            <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Nett ADR Floor (Minimum)</label><input type="number" value={newProp.nettAdrFloor || ""} onChange={(e)=>setNewProp({...newProp, nettAdrFloor: parseInt(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Limit harga terendah"/></div>
+                            <div className="grid grid-cols-2 gap-6">
+                                <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Forecast Occ %</label><input type="number" value={newProp.currentOccupancy || ""} onChange={(e)=>setNewProp({...newProp, currentOccupancy: Number(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="%"/></div>
+                                <div><label className="text-[10px] font-black text-slate-400 uppercase mb-2 block tracking-widest">Total Rooms</label><input type="number" value={newProp.totalRooms || ""} onChange={(e)=>setNewProp({...newProp, totalRooms: Number(e.target.value)})} className="w-full border-2 border-slate-50 bg-slate-50 p-4 rounded-3xl font-black text-slate-800 focus:border-indigo-500 outline-none transition-all" placeholder="Ex: 50"/></div>
+                            </div>
                         </div>
                         <div className="flex gap-4 mt-12">
                             <button onClick={()=>setShowAddModal(false)} className="flex-1 py-5 bg-slate-50 text-slate-400 rounded-[28px] font-black text-xs uppercase tracking-widest hover:bg-slate-100 transition-all">Cancel</button>
@@ -1154,11 +1246,11 @@ Terima kasih.`;
                                 <div className="grid grid-cols-2 gap-4">
                                     <div className="bg-indigo-50/30 p-4 rounded-[28px] border border-indigo-50">
                                         <label className="text-[9px] font-black text-indigo-400 uppercase mb-2 block text-center">Base Disc (%)</label>
-                                        <input type="number" value={manualCamp.discountPct || 0} onChange={(e)=>setManualCamp({...manualCamp, discountPct: parseInt(e.target.value)})} className="w-full bg-transparent font-black text-slate-800 text-2xl text-center border-none focus:ring-0 outline-none"/>
+                                        <input type="number" value={manualCamp.discountPct || 0} onChange={(e)=>setManualCamp({...manualCamp, discountPct: Number(e.target.value) || 0})} className="w-full bg-transparent font-black text-slate-800 text-2xl text-center border-none focus:ring-0 outline-none"/>
                                     </div>
                                     <div className="bg-purple-50/30 p-4 rounded-[28px] border border-purple-50">
                                         <label className="text-[9px] font-black text-purple-400 uppercase mb-2 block text-center">Comm Gap (%)</label>
-                                        <input type="number" value={manualCamp.extraCommissionPct || 0} onChange={(e)=>setManualCamp({...manualCamp, extraCommissionPct: parseInt(e.target.value)})} className="w-full bg-transparent font-black text-slate-800 text-2xl text-center border-none focus:ring-0 outline-none"/>
+                                        <input type="number" value={manualCamp.extraCommissionPct || 0} onChange={(e)=>setManualCamp({...manualCamp, extraCommissionPct: Number(e.target.value) || 0})} className="w-full bg-transparent font-black text-slate-800 text-2xl text-center border-none focus:ring-0 outline-none"/>
                                     </div>
                                 </div>
                                 <div className="p-6 bg-slate-900 rounded-[32px] text-white">
@@ -1166,11 +1258,11 @@ Terima kasih.`;
                                     <div className="grid grid-cols-2 gap-4">
                                         <div>
                                             <label className="text-[8px] font-black text-slate-400 uppercase mb-1 block">Target Occ (%)</label>
-                                            <input type="number" value={manualCamp.pmsTargetOcc || 0} onChange={(e)=>setManualCamp({...manualCamp, pmsTargetOcc: parseInt(e.target.value)})} className="w-full bg-white/10 border-none rounded-xl p-3 text-sm font-black outline-none focus:bg-white/20"/>
+                                            <input type="number" value={manualCamp.pmsTargetOcc || 0} onChange={(e)=>setManualCamp({...manualCamp, pmsTargetOcc: Number(e.target.value) || 0})} className="w-full bg-white/10 border-none rounded-xl p-3 text-sm font-black outline-none focus:bg-white/20"/>
                                         </div>
                                         <div>
                                             <label className="text-[8px] font-black text-slate-400 uppercase mb-1 block">Target ARR (Rp)</label>
-                                            <input type="number" value={manualCamp.pmsTargetArr || 0} onChange={(e)=>setManualCamp({...manualCamp, pmsTargetArr: parseInt(e.target.value)})} className="w-full bg-white/10 border-none rounded-xl p-3 text-sm font-black outline-none focus:bg-white/20"/>
+                                            <input type="number" value={manualCamp.pmsTargetArr || 0} onChange={(e)=>setManualCamp({...manualCamp, pmsTargetArr: Number(e.target.value) || 0})} className="w-full bg-white/10 border-none rounded-xl p-3 text-sm font-black outline-none focus:bg-white/20"/>
                                         </div>
                                     </div>
                                 </div>
@@ -1386,6 +1478,17 @@ const App: React.FC = () => {
 
   // OTA Analysis States
   const [otaAnalyses, setOtaAnalyses] = useStickyState<OTAAnalysis[]>([], 'revmax_ota_analyses');
+  const [otaCheckerData, setOtaCheckerData] = useStickyState<OtaCheckerPlatform[]>([
+    { platform: 'Booking.com', items: DEFAULT_CHECKLIST_ITEMS },
+    { platform: 'Agoda', items: DEFAULT_CHECKLIST_ITEMS },
+    { platform: 'Traveloka', items: DEFAULT_CHECKLIST_ITEMS },
+    { platform: 'Expedia', items: DEFAULT_CHECKLIST_ITEMS },
+    { platform: 'Trip.com', items: DEFAULT_CHECKLIST_ITEMS },
+    { platform: 'Tiket.com', items: DEFAULT_CHECKLIST_ITEMS },
+  ], 'revmax_ota_checker_data_v1');
+  const [otaCheckerHistory, setOtaCheckerHistory] = useStickyState<OtaCheckerHistory[]>([], 'revmax_ota_checker_history_v1');
+  const [propertyRulesNotes, setPropertyRulesNotes] = useStickyState<PropertyRuleNote[]>([], 'revmax_property_rules_notes');
+  
   const [sopData, setSopData] = useStickyState<any[]>(INITIAL_SOPS, 'revmax_sop_data_v2');
   const [activeSopId, setActiveSopId] = useState<string | null>(null);
   const [isOtaLoading, setIsOtaLoading] = useState(false);
@@ -1402,19 +1505,21 @@ const App: React.FC = () => {
   const analyzeOtaFrontPage = async () => {
     const activeUrls = Object.entries(otaUrls).filter(([_, url]) => typeof url === 'string' && url.trim() !== "");
     if (activeUrls.length === 0) {
-      alert("Silakan masukkan setidaknya satu link OTA.");
+      alert("Masukkan setidaknya satu link OTA untuk melakukan analisa.");
       return;
     }
     setIsOtaLoading(true);
     try {
-      const prompt = `Simulasikan analisa front page OTA untuk hotel "${activeProperty.name}".
+      const prompt = `Simulasikan analisa front page OTA untuk hotel "${activeProperty.name}". 
       Link yang diberikan:
       ${activeUrls.map(([platform, url]) => `- ${platform}: ${url}`).join('\n')}
       
       Tugas:
-      1. Berikan analisa mendalam untuk SETIAP platform yang diberikan (Content, Visuals, Facilities, Description).
-      2. Berikan Comparison Summary: Bandingkan semua platform tersebut. Apa yang ada di satu platform tapi tidak ada di platform lain? Apa disparity kontennya?
-      3. Berikan Strategic Ideas: Apa yang perlu di-improve secara keseluruhan untuk sinkronisasi dan optimasi.
+      1. Berikan analisa mendalam untuk platform yang ada (Content, Visuals, Facilities, Description). 
+         Jika hanya satu platform yang diberikan, lakukan audit mendalam untuk platform tersebut saja.
+      2. Berikan Comparison Summary: Jika ada lebih dari satu platform, bandingkan platform tersebut. 
+         Jika hanya satu, berikan rangkuman status saat ini dan area mana yang butuh improvement secara umum untuk konsistensi OTA.
+      3. Strategic Improvement Ideas: Berikan ide taktis untuk meningkatkan konversi.
       
       Kembalikan data dalam format JSON object.`;
 
@@ -1942,7 +2047,7 @@ const App: React.FC = () => {
         />
       );
       case 'campaigns': return <CampaignView />;
-      case 'rules': return <RulesView />;
+      case 'rules': return <PropertyRulesNotesView notes={propertyRulesNotes} setNotes={setPropertyRulesNotes} activePropertyId={activePropertyId} />;
       case 'reviews': return (
         <ReviewsView 
           reviews={reviews}
@@ -1967,6 +2072,14 @@ const App: React.FC = () => {
           onDelete={deleteOtaAnalysis}
         />
       );
+      case 'ota-checker': return (
+        <OtaCheckerView 
+          data={otaCheckerData} 
+          setData={setOtaCheckerData}
+          history={otaCheckerHistory}
+          setHistory={setOtaCheckerHistory}
+        />
+      );
       case 'reports': return (
         <ReportsView 
           competitors={competitors}
@@ -1976,6 +2089,7 @@ const App: React.FC = () => {
           otaAnalyses={otaAnalyses.filter(a => a.propertyId === activePropertyId)}
           forecastData={forecastData}
           campaigns={allCampaigns}
+          rulesNotes={propertyRulesNotes}
         />
       );
       case 'sop': return <SOPView data={sopData} setData={setSopData} activeSopId={activeSopId} setActiveSopId={setActiveSopId} />;
@@ -1991,10 +2105,11 @@ const App: React.FC = () => {
     { id: 'forecast', label: 'Forecast', icon: TrendingUp },
     { id: 'pricing', label: 'Pricing', icon: DollarSign },
     { id: 'campaigns', label: 'Campaign AI', icon: Target },
-    { id: 'rules', label: 'Rules', icon: ShieldAlert },
+    { id: 'rules', label: 'Rules / Notes', icon: ShieldAlert },
     { id: 'ota-analysis', label: 'OTA Analysis', icon: FileSearch },
     { id: 'reviews', label: 'Reviews', icon: MessageSquare },
     { id: 'reports', label: 'Reports', icon: FileText },
+    { id: 'ota-checker', label: 'OTA Checker', icon: ListChecks },
     { id: 'sop', label: 'E-commerce SOP', icon: ClipboardList },
     { id: 'admin', label: 'Settings', icon: Settings },
   ];
@@ -2376,6 +2491,351 @@ const INITIAL_SOPS = [
     ]
   }
 ];
+
+const OtaCheckerView: React.FC<{
+  data: OtaCheckerPlatform[];
+  setData: React.Dispatch<React.SetStateAction<OtaCheckerPlatform[]>>;
+  history: OtaCheckerHistory[];
+  setHistory: React.Dispatch<React.SetStateAction<OtaCheckerHistory[]>>;
+}> = ({ data, setData, history, setHistory }) => {
+  const [activePlatform, setActivePlatform] = useState(data[0]?.platform || 'Booking.com');
+  const [viewMode, setViewMode] = useState<'current' | 'history'>('current');
+  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
+  const [isAddingPlatform, setIsAddingPlatform] = useState(false);
+  const [newPlatformName, setNewPlatformName] = useState('');
+  const [isRenamingPlatform, setIsRenamingPlatform] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  const currentPlatformData = data.find(p => p.platform === activePlatform) || { platform: activePlatform, items: [] };
+
+  const updateItem = (id: string, field: keyof OtaCheckerItem, value: any) => {
+    setData(prev => prev.map(p => {
+      if (p.platform === activePlatform) {
+        return {
+          ...p,
+          items: p.items.map(item => item.id === id ? { ...item, [field]: value } : item)
+        };
+      }
+      return p;
+    }));
+  };
+
+  const addRow = () => {
+    setData(prev => prev.map(p => {
+      if (p.platform === activePlatform) {
+        const newItem: OtaCheckerItem = {
+          id: Date.now().toString(),
+          category: '',
+          item: '',
+          dateChecker: new Date().toLocaleDateString('en-GB'),
+          notes: '',
+          status: false,
+          pic: '',
+          deadline: ''
+        };
+        return { ...p, items: [...p.items, newItem] };
+      }
+      return p;
+    }));
+  };
+
+  const deleteRow = (id: string) => {
+    setData(prev => prev.map(p => {
+      if (p.platform === activePlatform) {
+        return { ...p, items: p.items.filter(item => item.id !== id) };
+      }
+      return p;
+    }));
+  };
+
+  const saveSnapshot = () => {
+    const snapshot: OtaCheckerHistory = {
+      id: Date.now().toString(),
+      date: new Date().toLocaleString(),
+      data: JSON.parse(JSON.stringify(data))
+    };
+    setHistory(prev => [snapshot, ...prev]);
+    alert("Snapshot saved to history!");
+  };
+
+  const historyData = selectedHistoryId ? history.find(h => h.id === selectedHistoryId)?.data : null;
+  const historyPlatformData = historyData?.find(p => p.platform === activePlatform);
+
+  const handleAddPlatform = () => {
+    if (newPlatformName.trim()) {
+      if (data.find(p => p.platform === newPlatformName.trim())) {
+        alert("Platform already exists.");
+        return;
+      }
+      setData(prev => [...prev, { platform: newPlatformName.trim(), items: DEFAULT_CHECKLIST_ITEMS }]);
+      setActivePlatform(newPlatformName.trim());
+      setNewPlatformName('');
+      setIsAddingPlatform(false);
+    }
+  };
+
+  const handleRenamePlatform = () => {
+    if (isRenamingPlatform && renameValue.trim() && renameValue.trim() !== isRenamingPlatform) {
+      if (data.find(p => p.platform === renameValue.trim())) {
+        alert("Platform already exists.");
+        return;
+      }
+      setData(prev => prev.map(p => p.platform === isRenamingPlatform ? { ...p, platform: renameValue.trim() } : p));
+      setActivePlatform(renameValue.trim());
+    }
+    setIsRenamingPlatform(null);
+    setRenameValue('');
+  };
+
+  const deletePlatform = (name: string) => {
+    if (data.length <= 1) {
+      alert("At least one platform must remain.");
+      return;
+    }
+    if (confirm(`Are you sure you want to delete ${name}?`)) {
+      const newData = data.filter(p => p.platform !== name);
+      setData(newData);
+      setActivePlatform(newData[0].platform);
+    }
+  };
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm">
+          <div className="flex items-center gap-4">
+             <div className="w-12 h-12 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600 shadow-inner">
+                <ListChecks size={24}/>
+             </div>
+             <div>
+                <h3 className="text-xl font-black text-slate-800 tracking-tight">OTA Health & Content Checker</h3>
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Adjustable Checklist • History Snapshots • Sync Status</p>
+             </div>
+          </div>
+          <div className="flex gap-2">
+             <button 
+               onClick={() => { setViewMode('current'); setSelectedHistoryId(null); }}
+               className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${viewMode === 'current' ? 'bg-indigo-600 text-white shadow-lg' : 'bg-slate-50 text-slate-400 hover:bg-slate-100'}`}
+             >
+               Current
+             </button>
+             <button 
+               onClick={() => setViewMode('history')}
+               className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${viewMode === 'history' ? 'bg-indigo-600 text-white shadow-lg' : 'bg-slate-50 text-slate-400 hover:bg-slate-100'}`}
+             >
+               History
+             </button>
+             {viewMode === 'current' && (
+               <button 
+                 onClick={saveSnapshot}
+                 className="px-4 py-2 bg-emerald-50 text-emerald-600 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 hover:bg-emerald-100 transition-all border border-emerald-100"
+               >
+                 <Save size={14}/> Save Snapshot
+               </button>
+             )}
+          </div>
+       </div>
+
+       {viewMode === 'history' && (
+         <div className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm flex flex-wrap gap-3">
+            <p className="w-full text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Select Snapshot:</p>
+            {history.length > 0 ? history.map(h => (
+              <button 
+                key={h.id}
+                onClick={() => setSelectedHistoryId(h.id)}
+                className={`px-4 py-2 rounded-xl text-[10px] font-bold border transition-all ${selectedHistoryId === h.id ? 'bg-indigo-50 border-indigo-200 text-indigo-600' : 'bg-slate-50 border-slate-100 text-slate-400 hover:border-slate-200'}`}
+              >
+                {h.date}
+              </button>
+            )) : <p className="text-xs text-slate-300 italic">No snapshots available yet.</p>}
+         </div>
+       )}
+
+       <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap gap-2 p-1 bg-slate-100 rounded-2xl w-fit">
+            {data.map(p => (
+              <div key={p.platform} className="relative group/tab">
+                {isRenamingPlatform === p.platform ? (
+                  <div className="flex items-center px-2 py-1 bg-white rounded-xl shadow-sm">
+                    <input 
+                      autoFocus
+                      type="text" 
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleRenamePlatform()}
+                      onBlur={handleRenamePlatform}
+                      className="w-24 bg-transparent border-none text-[10px] font-black uppercase tracking-widest focus:ring-0 p-1"
+                    />
+                  </div>
+                ) : (
+                  <button 
+                    onClick={() => setActivePlatform(p.platform)}
+                    className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activePlatform === p.platform ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                  >
+                    {p.platform}
+                  </button>
+                )}
+                {viewMode === 'current' && activePlatform === p.platform && !isRenamingPlatform && (
+                  <div className="absolute -top-2 -right-2 flex gap-1 opacity-0 group-hover/tab:opacity-100 transition-opacity z-10">
+                    <button 
+                      onClick={(e) => { e.stopPropagation(); setIsRenamingPlatform(p.platform); setRenameValue(p.platform); }}
+                      className="w-5 h-5 bg-white shadow-md border border-slate-100 rounded-full flex items-center justify-center text-indigo-500 hover:bg-indigo-50 transition-colors"
+                      title="Rename OTA"
+                    >
+                      <Edit size={10} />
+                    </button>
+                    <button 
+                      onClick={(e) => { e.stopPropagation(); deletePlatform(p.platform); }}
+                      className="w-5 h-5 bg-white shadow-md border border-slate-100 rounded-full flex items-center justify-center text-rose-500 hover:bg-rose-50 transition-colors"
+                      title="Delete OTA"
+                    >
+                      <Trash2 size={10} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+            
+            {isAddingPlatform ? (
+              <div className="flex items-center px-4 py-2 bg-white rounded-xl shadow-sm border border-indigo-100 animate-fade-in">
+                <input 
+                  autoFocus
+                  type="text" 
+                  value={newPlatformName}
+                  onChange={(e) => setNewPlatformName(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleAddPlatform()}
+                  placeholder="OTA Name..."
+                  className="w-24 bg-transparent border-none text-[10px] font-black uppercase tracking-widest focus:ring-0 p-0"
+                />
+                <button onClick={handleAddPlatform} className="ml-2 text-indigo-600 hover:text-indigo-800"><Check size={14}/></button>
+                <button onClick={() => setIsAddingPlatform(false)} className="ml-1 text-slate-400 hover:text-rose-500"><X size={14}/></button>
+              </div>
+            ) : (
+              viewMode === 'current' && (
+                <button 
+                  onClick={() => setIsAddingPlatform(true)}
+                  className="w-10 h-10 flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-all"
+                  title="Add New OTA"
+                >
+                  <Plus size={18} />
+                </button>
+              )
+            )}
+          </div>
+       </div>
+
+       <div className="bg-white rounded-[40px] border border-slate-100 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto custom-scrollbar">
+             <table className="w-full text-left border-collapse">
+                <thead>
+                   <tr className="bg-slate-50/50 border-b border-slate-100">
+                      <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest border-r border-slate-100 w-32">Category</th>
+                      <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest border-r border-slate-100">Checklist Item</th>
+                      <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest border-r border-slate-100 w-40 text-center"><div className="flex items-center justify-center gap-2"><Calendar size={12}/> Date Checker</div></th>
+                      <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest border-r border-slate-100">Notes / Action Required</th>
+                      <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest border-r border-slate-100 w-24 text-center">Status</th>
+                      <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest border-r border-slate-100 w-32">PIC</th>
+                      <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest w-40 text-center"><div className="flex items-center justify-center gap-2"><Calendar size={12}/> Deadline</div></th>
+                      {viewMode === 'current' && <th className="p-4 w-12"></th>}
+                   </tr>
+                </thead>
+                <tbody>
+                   {(viewMode === 'history' ? historyPlatformData?.items || [] : currentPlatformData.items).map((item, idx) => (
+                      <tr key={item.id} className={`border-b border-slate-50 hover:bg-slate-50/30 transition-colors ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/10'}`}>
+                         <td className="p-3 border-r border-slate-100">
+                            <input 
+                              type="text" 
+                              value={item.category} 
+                              onChange={(e) => updateItem(item.id, 'category', e.target.value)}
+                              disabled={viewMode === 'history'}
+                              className="w-full bg-transparent border-none text-[10px] font-black text-indigo-600 uppercase focus:ring-0 placeholder:text-slate-200"
+                              placeholder="..."
+                            />
+                         </td>
+                         <td className="p-3 border-r border-slate-100">
+                            <input 
+                              type="text" 
+                              value={item.item} 
+                              onChange={(e) => updateItem(item.id, 'item', e.target.value)}
+                              disabled={viewMode === 'history'}
+                              className="w-full bg-transparent border-none text-xs font-bold text-slate-700 focus:ring-0 placeholder:text-slate-200"
+                              placeholder="Describe item..."
+                            />
+                         </td>
+                         <td className="p-3 border-r border-slate-100">
+                            <input 
+                              type="text" 
+                              value={item.dateChecker} 
+                              onChange={(e) => updateItem(item.id, 'dateChecker', e.target.value)}
+                              disabled={viewMode === 'history'}
+                              className="w-full bg-transparent border-none text-[10px] font-black text-slate-600 text-center focus:ring-0 placeholder:text-slate-200"
+                              placeholder="dd/mm/yyyy"
+                            />
+                         </td>
+                         <td className="p-3 border-r border-slate-100">
+                            <textarea 
+                              value={item.notes} 
+                              onChange={(e) => updateItem(item.id, 'notes', e.target.value)}
+                              disabled={viewMode === 'history'}
+                              rows={1}
+                              className="w-full bg-transparent border-none text-xs font-medium text-slate-500 focus:ring-0 resize-none placeholder:text-slate-200"
+                              placeholder="Enter notes..."
+                            />
+                         </td>
+                         <td className="p-3 border-r border-slate-100 text-center">
+                            <button 
+                              onClick={() => ! (viewMode === 'history') && updateItem(item.id, 'status', !item.status)}
+                               disabled={viewMode === 'history'}
+                              className={`w-6 h-6 mx-auto rounded-lg border-2 flex items-center justify-center transition-all ${item.status ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-200 text-transparent'}`}
+                            >
+                               <Check size={14}/>
+                            </button>
+                         </td>
+                         <td className="p-3 border-r border-slate-100">
+                            <input 
+                              type="text" 
+                              value={item.pic} 
+                              onChange={(e) => updateItem(item.id, 'pic', e.target.value)}
+                              disabled={viewMode === 'history'}
+                              className="w-full bg-transparent border-none text-xs font-bold text-slate-700 text-center focus:ring-0 placeholder:text-slate-200"
+                              placeholder="Name"
+                            />
+                         </td>
+                         <td className="p-3">
+                            <input 
+                              type="text" 
+                              value={item.deadline} 
+                              onChange={(e) => updateItem(item.id, 'deadline', e.target.value)}
+                              disabled={viewMode === 'history'}
+                              className="w-full bg-transparent border-none text-[10px] font-bold text-rose-500 text-center focus:ring-0 placeholder:text-slate-200"
+                              placeholder="dd/mm/yyyy"
+                            />
+                         </td>
+                         {viewMode === 'current' && (
+                           <td className="p-3">
+                              <button onClick={() => deleteRow(item.id)} className="text-slate-300 hover:text-rose-500 transition-colors"><Trash2 size={14}/></button>
+                           </td>
+                         )}
+                      </tr>
+                   ))}
+                   {viewMode === 'current' && (
+                     <tr>
+                        <td colSpan={8} className="p-4">
+                           <button 
+                             onClick={addRow}
+                             className="w-full py-3 border-2 border-dashed border-slate-100 rounded-2xl text-[10px] font-black text-slate-400 uppercase tracking-widest hover:border-indigo-100 hover:text-indigo-600 transition-all"
+                           >
+                             + Add New Item
+                           </button>
+                        </td>
+                     </tr>
+                   )}
+                </tbody>
+             </table>
+          </div>
+       </div>
+    </div>
+  );
+};
 
 const SOPView: React.FC<{ 
   data: any[], 
@@ -3004,8 +3464,16 @@ const EventsView: React.FC<{
   onFetch: () => void, 
   isLoading: boolean 
 }> = ({ eventsData, selectedArea, onAreaChange, onFetch, isLoading }) => {
+  const [selectedMonth, setSelectedMonth] = useState<string>("All");
   const areas = ['Bali', 'Jakarta', 'Surabaya', 'Yogyakarta', 'Bandung', 'Medan', 'Lombok'];
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const today = new Date();
+
+  const filteredEvents = eventsData.filter(evt => {
+    if (selectedMonth === "All") return true;
+    const eventDate = new Date(evt.date);
+    return eventDate.toLocaleString('en-US', { month: 'long' }) === selectedMonth;
+  });
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -3014,7 +3482,15 @@ const EventsView: React.FC<{
           <h3 className="text-xl font-black text-slate-800">Market Events & Seasons 2026</h3>
           <p className="text-slate-400 text-xs font-bold uppercase tracking-widest">Connected to Gemini AI for real-time market intelligence</p>
         </div>
-        <div className="flex items-center gap-3 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <select 
+            value={selectedMonth} 
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="bg-slate-50 border-none rounded-2xl px-4 py-3 text-xs font-black uppercase tracking-widest outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            <option value="All">All Months</option>
+            {months.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
           <select 
             value={selectedArea} 
             onChange={(e) => onAreaChange(e.target.value)}
@@ -3034,7 +3510,7 @@ const EventsView: React.FC<{
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {eventsData.map(evt => {
+        {filteredEvents.map(evt => {
           const eventDate = new Date(evt.date);
           const isUpcoming = eventDate >= today;
           
@@ -3062,6 +3538,12 @@ const EventsView: React.FC<{
             </div>
           );
         })}
+        {filteredEvents.length === 0 && (
+          <div className="col-span-full py-20 flex flex-col items-center justify-center text-slate-300 border-2 border-dashed border-slate-100 rounded-[40px]">
+            <Calendar size={48} className="mb-4 opacity-20" />
+            <p className="font-black uppercase tracking-widest text-sm">No events found for {selectedMonth}</p>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -3110,12 +3592,13 @@ const ForecastView: React.FC<{
     try {
       const context = `
         Hotel: ${activeProperty.name}
+        Total Rooms (Inventory): ${activeProperty.totalRooms}
         Current Price: Rp ${activeProperty.price.toLocaleString()}
         Forecast (Next 14 days): ${JSON.stringify(forecastData.slice(0, 14))}
         Competitors: ${JSON.stringify(competitors.map(c => ({ name: c.name, price: c.price })))}
         Upcoming Events: ${JSON.stringify(eventsData.filter(e => new Date(e.date) >= new Date()).slice(0, 5))}
       `;
-      const prompt = `Berdasarkan data forecast, harga kompetitor, dan event mendatang berikut: ${context}. 
+      const prompt = `Berdasarkan data forecast, total inventory hotel (${activeProperty.totalRooms} kamar), harga kompetitor, dan event mendatang berikut: ${context}. 
       Berikan "Next Strategy" yang komprehensif untuk hotel ini. 
       Strategi harus mencakup:
       1. Penyesuaian Harga (Pricing Strategy)
@@ -3138,7 +3621,10 @@ const ForecastView: React.FC<{
       <div className="flex justify-between items-center bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm">
         <div>
           <h2 className="text-2xl font-black text-slate-800">Revenue Forecast & Strategy</h2>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Predictive analytics & strategic planning</p>
+          <div className="flex items-center gap-3 mt-1">
+            <p className="text-slate-400 text-xs font-bold uppercase tracking-widest">Predictive analytics & strategic planning</p>
+            <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-black uppercase tracking-tighter border border-slate-200">Inventory: {activeProperty.totalRooms} Rooms</span>
+          </div>
         </div>
         <div className="flex gap-3">
           <button 
@@ -3329,6 +3815,10 @@ const PricingView: React.FC<{
     const [selectedStackableIds, setSelectedStackableIds] = useState<string[]>([]);
     const [isEditMode, setIsEditMode] = useState(false);
 
+    // Reverse calc state
+    const [revSellingPrice, setRevSellingPrice] = useState<number>(500000);
+    const [revTotalDiscount, setRevTotalDiscount] = useState<number>(20);
+
     const [otaLogics, setOtaLogics] = useStickyState([
         { 
             name: 'Trip.com', 
@@ -3514,27 +4004,65 @@ const PricingView: React.FC<{
         { label: 'Base Rate (BAR)', value: calcPrice }
     ];
 
+    const additiveOtas = ['Trip.com', 'Agoda', 'Expedia'];
+    const isAdditive = additiveOtas.includes(selectedOtaName);
+
     let runningPrice = calcPrice;
     const mainPromo = currentOta.mainPromos?.find(p => p.id === selectedMainPromoId);
     
     if (mainPromo) {
-        runningPrice = runningPrice * (1 - mainPromo.discount / 100);
-        steps.push({ label: `Main Promo: ${mainPromo.name}`, value: runningPrice, discount: mainPromo.discount });
-        
-        if (!mainPromo.nonStackable) {
-            currentOta.stackablePromos?.forEach(s => {
-                if (selectedStackableIds.includes(s.id)) {
-                    runningPrice = runningPrice * (1 - s.discount / 100);
-                    steps.push({ label: `Stackable: ${s.name}`, value: runningPrice, discount: s.discount });
-                }
-            });
+        if (isAdditive) {
+            let totalDiscount = mainPromo.discount;
+            if (!mainPromo.nonStackable) {
+                currentOta.stackablePromos?.forEach(s => {
+                    if (selectedStackableIds.includes(s.id)) {
+                        totalDiscount += s.discount;
+                    }
+                });
+            }
+            runningPrice = calcPrice * (1 - totalDiscount / 100);
+            steps.push({ label: `Total Discount (${totalDiscount}%)`, value: runningPrice, discount: totalDiscount });
+        } else {
+            // Multiplicative logic
+            runningPrice = runningPrice * (1 - mainPromo.discount / 100);
+            steps.push({ label: `Main Promo: ${mainPromo.name}`, value: runningPrice, discount: mainPromo.discount });
+            
+            if (!mainPromo.nonStackable) {
+                currentOta.stackablePromos?.forEach(s => {
+                    if (selectedStackableIds.includes(s.id)) {
+                        runningPrice = runningPrice * (1 - s.discount / 100);
+                        steps.push({ label: `Stackable: ${s.name}`, value: runningPrice, discount: s.discount });
+                    }
+                });
+            }
         }
     }
 
     const finalSellingRate = runningPrice;
-    const commissionAmt = finalSellingRate * currentOta.commission;
-    const nettAmt = finalSellingRate - commissionAmt;
+    
+    // Booking.com special fees
+    let commissionAmt = finalSellingRate * currentOta.commission;
+    let vatOnComm = 0;
+    let bankFee = 0;
+    
+    if (selectedOtaName === 'Booking.com') {
+        vatOnComm = commissionAmt * 0.11;
+        bankFee = finalSellingRate * 0.023;
+    }
+    
+    const nettAmt = finalSellingRate - commissionAmt - vatOnComm - bankFee;
     const nettNett = nettAmt / 1.21;
+
+    // Reverse Calculation for Display
+    const revBarRequired = revSellingPrice / (1 - revTotalDiscount / 100);
+    const revComm = revSellingPrice * currentOta.commission;
+    let revVatOnComm = 0;
+    let revBankFee = 0;
+    if (selectedOtaName === 'Booking.com') {
+        revVatOnComm = revComm * 0.11;
+        revBankFee = revSellingPrice * 0.023;
+    }
+    const revNett = revSellingPrice - revComm - revVatOnComm - revBankFee;
     
     return (
         <div className="space-y-8 animate-fade-in">
@@ -3542,17 +4070,7 @@ const PricingView: React.FC<{
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm">
                 <div>
                     <h3 className="text-2xl font-black text-slate-800">Revenue & Pricing Control</h3>
-                    <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Manage BAR, Promotions & AI Recommendations</p>
-                </div>
-                <div className="flex items-center gap-3 w-full md:w-auto">
-                    <button 
-                        onClick={onOptimize} 
-                        disabled={isLoading}
-                        className="flex-1 md:flex-none px-8 py-4 bg-indigo-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-indigo-100 hover:bg-indigo-700 transition-all disabled:opacity-50"
-                    >
-                        {isLoading ? <Loader size={16} className="animate-spin"/> : <Sparkles size={16}/>}
-                        {isLoading ? 'Optimizing...' : 'Run AI Optimizer'}
-                    </button>
+                    <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Manage BAR, Promotions & Calculations</p>
                 </div>
             </div>
 
@@ -3663,6 +4181,69 @@ const PricingView: React.FC<{
                         </div>
                     </div>
 
+                    {/* Reverse Calculator */}
+                    <div className="bg-slate-900 p-8 rounded-[40px] text-white shadow-xl">
+                        <div className="flex items-center gap-3 mb-6">
+                            <div className="w-10 h-10 bg-white/10 rounded-xl flex items-center justify-center text-white/80">
+                                <RefreshCw size={20}/>
+                            </div>
+                            <h4 className="font-black uppercase text-xs tracking-widest">Reverse Calculator</h4>
+                        </div>
+                        <div className="space-y-4">
+                            <div>
+                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 block">Nett to Hotel (Receive)</label>
+                                <div className="relative">
+                                    <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-slate-600 text-xs">Rp</span>
+                                    <input 
+                                        type="number" 
+                                        value={Math.round(revNett)}
+                                        onChange={(e) => {
+                                            const val = Number(e.target.value);
+                                            const comm = currentOta.commission;
+                                            let divider = 1 - comm;
+                                            if (selectedOtaName === 'Booking.com') {
+                                                divider = 1 - (comm * 1.11) - 0.023;
+                                            }
+                                            setRevSellingPrice(val / divider);
+                                        }}
+                                        className="w-full pl-12 pr-4 py-3 bg-white/5 border border-white/10 rounded-2xl font-black text-emerald-400 outline-none focus:ring-2 focus:ring-emerald-500"
+                                        placeholder="Enter target nett"
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 block">Target Selling Rate</label>
+                                <div className="relative">
+                                    <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-slate-600 text-xs">Rp</span>
+                                    <input 
+                                        type="number" 
+                                        value={revSellingPrice}
+                                        onChange={(e) => setRevSellingPrice(Number(e.target.value))}
+                                        className="w-full pl-12 pr-4 py-3 bg-white/5 border border-white/10 rounded-2xl font-black text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 block">Planned Total Discount (%)</label>
+                                <div className="space-y-1">
+                                    <input 
+                                        type="number" 
+                                        value={revTotalDiscount}
+                                        onChange={(e) => setRevTotalDiscount(Number(e.target.value))}
+                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-2xl font-black text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                    <p className="text-[8px] text-slate-500 uppercase italic">Input 64 if you want basic deal 54% + member 10% (additive)</p>
+                                </div>
+                            </div>
+                            <div className="pt-4 border-t border-white/10 space-y-2">
+                                <div className="flex justify-between items-center text-[10px] font-black text-slate-500 uppercase">
+                                    <span>Required BAR Rate</span>
+                                    <span className="text-indigo-400 text-sm">Rp {Math.round(revBarRequired).toLocaleString()}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                 </div>
 
                 {/* Right Column: Advanced Calculator & Recommendations */}
@@ -3755,13 +4336,13 @@ const PricingView: React.FC<{
                                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                                     {otaLogics.map(ota => (
                                         <div key={ota.name} className="relative group">
-                                            <button 
+                                            <div 
                                                 onClick={() => {
                                                     setSelectedOtaName(ota.name);
                                                     setSelectedMainPromoId(null);
                                                     setSelectedStackableIds([]);
                                                 }}
-                                                className={`w-full p-4 rounded-2xl border transition-all flex flex-col items-center gap-2 ${
+                                                className={`w-full p-4 rounded-2xl border transition-all flex flex-col items-center gap-2 cursor-pointer ${
                                                     selectedOtaName === ota.name 
                                                     ? `${ota.bg} ${ota.border} shadow-md scale-[1.02]` 
                                                     : 'bg-white border-slate-100 hover:border-slate-200'
@@ -3801,7 +4382,7 @@ const PricingView: React.FC<{
                                                 ) : (
                                                     <span className="text-[8px] font-bold text-slate-300">Comm: {Math.round(ota.commission * 100)}%</span>
                                                 )}
-                                            </button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -4160,6 +4741,8 @@ const PricingView: React.FC<{
                                         <div>
                                             <p className="text-[9px] font-bold text-slate-500 uppercase">Commission ({currentOta.commission * 100}%)</p>
                                             <p className="text-xs font-black text-slate-300">Rp {Math.round(commissionAmt).toLocaleString('id-ID')}</p>
+                                            {vatOnComm > 0 && <p className="text-[8px] text-slate-500 mt-1 uppercase italic">+ VAT 11%: Rp {Math.round(vatOnComm).toLocaleString()}</p>}
+                                            {bankFee > 0 && <p className="text-[8px] text-slate-500 uppercase italic">+ Bank Fee 2.3%: Rp {Math.round(bankFee).toLocaleString()}</p>}
                                         </div>
                                         <div className="text-right">
                                             <p className="text-[9px] font-bold text-slate-500 uppercase">Nett Nett (Excl. 21% Tax)</p>
@@ -4169,18 +4752,18 @@ const PricingView: React.FC<{
                                 </div>
                             </div>
 
-                            {selectedOtaName === 'Trip.com' && (
-                                <div className="p-6 bg-blue-50 rounded-3xl border border-blue-100">
-                                    <p className="text-[10px] font-black text-blue-700 uppercase flex items-center gap-2 mb-2">
-                                        <Info size={14}/> Trip.com Strategy Insight
-                                    </p>
-                                    <p className="text-[10px] text-blue-600/80 leading-relaxed font-medium">
-                                        {selectedMainPromoId === 'mega' 
-                                            ? "Campaign Mega Sale bersifat NON-STACKABLE. Member TripPlus atau Mobile Rate tidak akan mengurangi harga lebih lanjut untuk menjaga parity."
-                                            : "Gunakan layering (Basic Deal + Mobile + Member) untuk meningkatkan visibilitas di algoritma Trip.com, namun pastikan Nett Nett masih di atas Floor Rate Anda."}
-                                    </p>
-                                </div>
-                            )}
+                            <div className={`p-6 rounded-3xl border ${isAdditive ? 'bg-blue-50 border-blue-100' : 'bg-indigo-50 border-indigo-100'}`}>
+                                <p className={`text-[10px] font-black uppercase flex items-center gap-2 mb-2 ${isAdditive ? 'text-blue-700' : 'text-indigo-700'}`}>
+                                    <Info size={14}/> {selectedOtaName} Terms & Conditions
+                                </p>
+                                <p className={`text-[10px] leading-relaxed font-medium ${isAdditive ? 'text-blue-600/80' : 'text-indigo-600/80'}`}>
+                                    {isAdditive 
+                                        ? `Platform ${selectedOtaName} menggunakan logic ADITIF. Diskon dari Basic Deal dan Member/Mobile akan dijumlahkan secara langsung sebelum memotong harga BAR. (Contoh: 54% + 10% = 64% Total Diskon).`
+                                        : `Platform ${selectedOtaName} menggunakan logic MULTIPLICATIVE (Layered). Diskon diterapkan secara bertahap satu per satu pada harga hasil potongan sebelumnya.`
+                                    }
+                                    {selectedOtaName === 'Booking.com' && " Khusus Booking.com, perhitungan Nett sudah termasuk pemotongan VAT 11% dari biaya komisi dan Bank Fee 2.3%."}
+                                </p>
+                            </div>
                         </div>
                     </div>
                     {/* Parity Analysis Result */}
@@ -4206,101 +4789,187 @@ const PricingView: React.FC<{
                         </div>
                     )}
 
-                    {/* AI Recommendations */}
-                    <div className="space-y-6">
-                        <div className="flex items-center justify-between px-4">
-                            <h4 className="font-black text-slate-800 uppercase text-xs tracking-widest">AI Rate Recommendations</h4>
-                            {pendingCount > 0 && (
-                                <div className="flex gap-3">
-                                    <button className="text-[10px] font-black text-slate-400 uppercase hover:text-rose-500">Reject All</button>
-                                    <button className="text-[10px] font-black text-emerald-600 uppercase hover:underline">Accept All ({pendingCount})</button>
-                                </div>
-                            )}
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            {recommendations.map((item, idx) => {
-                                const diff = item.recommend - item.current;
-                                const pct = ((diff / item.current) * 100).toFixed(1);
-                                const isUp = diff > 0;
-
-                                return (
-                                    <div key={idx} className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm flex flex-col hover:shadow-2xl transition-all group relative overflow-hidden">
-                                        {item.confidence >= 90 && (
-                                            <div className="absolute top-0 right-0 bg-indigo-600 text-white text-[8px] font-black uppercase px-4 py-1 rounded-bl-2xl flex items-center gap-1">
-                                                <Sparkles size={10}/> High Confidence
-                                            </div>
-                                        )}
-                                        
-                                        <div className="flex justify-between items-start mb-8">
-                                            <div className="flex items-center gap-4">
-                                                <div className="w-12 h-12 bg-slate-50 rounded-2xl flex items-center justify-center text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-all">
-                                                    <Calendar size={24}/>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Target Date</p>
-                                                    <h3 className="font-black text-slate-800 text-xl">{item.date}</h3>
-                                                </div>
-                                            </div>
-                                            <Badge type={item.status === 'Pending' ? 'blue' : 'neutral'} text={item.status} />
-                                        </div>
-
-                                        <div className="grid grid-cols-2 gap-4 mb-8">
-                                            <div className="p-5 bg-slate-50 rounded-3xl border border-slate-100">
-                                                <p className="text-[10px] text-slate-400 uppercase font-black mb-1">Current</p>
-                                                <p className="text-lg font-black text-slate-400 line-through">Rp {(item.current || 0).toLocaleString()}</p>
-                                            </div>
-                                            <div className="p-5 bg-indigo-50 rounded-3xl border border-indigo-100 relative overflow-hidden group-hover:bg-indigo-600 transition-all duration-500">
-                                                <p className="text-[10px] text-indigo-400 uppercase font-black mb-1 group-hover:text-indigo-200">AI Optimal</p>
-                                                <p className="text-lg font-black text-indigo-600 group-hover:text-white transition-colors">Rp {(item.recommend || 0).toLocaleString()}</p>
-                                                <div className={`absolute top-2 right-2 flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[8px] font-black ${isUp ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white'}`}>
-                                                    {isUp ? <ArrowUp size={8}/> : <ArrowDown size={8}/>}
-                                                    {Math.abs(Number(pct))}%
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div className="p-6 bg-slate-50/50 rounded-[32px] mb-8 flex-1 border border-slate-100 group-hover:bg-white transition-all">
-                                            <div className="flex items-center justify-between mb-3">
-                                                <p className="text-[10px] font-black text-indigo-600 uppercase flex items-center gap-1">
-                                                    <ShieldAlert size={12}/> AI Strategy Reasoning
-                                                </p>
-                                                <div className="flex items-center gap-1">
-                                                    <div className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse"></div>
-                                                    <span className="text-[8px] font-black text-slate-400 uppercase">Market Avg: Rp {item.marketAvg?.toLocaleString()}</span>
-                                                </div>
-                                            </div>
-                                            <p className="text-xs text-slate-600 font-medium leading-relaxed italic">"{item.reason}"</p>
-                                        </div>
-
-                                        <div className="flex gap-3">
-                                            <button className="flex-1 py-4 border-2 border-slate-50 rounded-2xl text-[10px] font-black uppercase hover:bg-slate-50 transition-all text-slate-400">Reject</button>
-                                            <button className="flex-2 py-4 bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase hover:bg-indigo-600 shadow-lg shadow-slate-100 transition-all flex items-center justify-center gap-2">
-                                                Apply Recommendation <ChevronRight size={14}/>
-                                            </button>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-
-                        {recommendations.length === 0 && !isLoading && (
-                            <div className="flex flex-col items-center justify-center py-20 bg-white rounded-[40px] border border-slate-100 border-dashed">
-                                <TrendingUp size={48} className="text-slate-200 mb-4"/>
-                                <p className="text-sm font-black text-slate-400 uppercase tracking-widest">No recommendations yet</p>
-                                <p className="text-xs text-slate-300 font-bold mt-2">Run the AI Optimizer to find revenue opportunities</p>
-                            </div>
-                        )}
-                    </div>
                 </div>
             </div>
         </div>
     );
 };
 
-const RulesView: React.FC = () => (
-    <Card title="Yield Guard Rules" action={<button className="text-[10px] font-black text-indigo-600 uppercase border-2 border-indigo-50 px-3 py-1.5 rounded-xl hover:bg-indigo-50 transition-all">+ New Restriction</button>}><div className="space-y-4 mt-2">{restrictionsData.map(r => (<div key={r.id} className="flex justify-between items-center p-5 bg-slate-50/50 rounded-2xl border border-slate-50 group hover:border-indigo-100 transition-all"><div className="flex items-center gap-4"><div className={`w-3 h-3 rounded-full ${r.status === 'Active' ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`}></div><div><p className="font-black text-slate-800 text-sm tracking-tight">{r.type}</p><p className="text-[10px] text-slate-400 font-bold uppercase">{r.date} • {r.reason}</p></div></div><Badge type={r.status === 'Active' ? 'low' : 'neutral'} text={r.status} /></div>))}</div></Card>
-);
+const PropertyRulesNotesView: React.FC<{
+    notes: PropertyRuleNote[],
+    setNotes: React.Dispatch<React.SetStateAction<PropertyRuleNote[]>>,
+    activePropertyId: string
+}> = ({ notes, setNotes, activePropertyId }) => {
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editingNote, setEditingNote] = useState<PropertyRuleNote | null>(null);
+    const [filterMonth, setFilterMonth] = useState<string>(new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }));
+
+    const filteredNotes = notes.filter(n => n.propertyId === activePropertyId && n.monthYear === filterMonth);
+    const activeRules = notes.filter(n => n.propertyId === activePropertyId && !n.isArchived);
+    
+    // Get unique months for history dropdown
+    const availableMonths = Array.from(new Set(notes.filter(n => n.propertyId === activePropertyId).map(n => n.monthYear)));
+    if (!availableMonths.includes(new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }))) {
+        availableMonths.push(new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }));
+    }
+    availableMonths.sort((a, b) => {
+        const dateA = new Date(a);
+        const dateB = new Date(b);
+        return dateB.getTime() - dateA.getTime();
+    });
+
+    const handleSaveNote = (e: React.FormEvent) => {
+        e.preventDefault();
+        const form = e.target as HTMLFormElement;
+        const type = (form.elements.namedItem('type') as HTMLSelectElement).value as any;
+        const title = (form.elements.namedItem('title') as HTMLInputElement).value;
+        const content = (form.elements.namedItem('content') as HTMLTextAreaElement).value;
+        const dateStr = (form.elements.namedItem('date') as HTMLInputElement).value;
+        const date = new Date(dateStr);
+        const monthYear = date.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+
+        if (editingNote) {
+            setNotes(prev => prev.map(n => n.id === editingNote.id ? { ...n, type, title, content, date: dateStr, monthYear } : n));
+        } else {
+            const newNote: PropertyRuleNote = {
+                id: Math.random().toString(36).substr(2, 9),
+                propertyId: activePropertyId,
+                type,
+                title,
+                content,
+                date: dateStr,
+                monthYear,
+                isArchived: false
+            };
+            setNotes(prev => [...prev, newNote]);
+        }
+        setIsModalOpen(false);
+        setEditingNote(null);
+    };
+
+    const deleteNote = (id: string) => {
+        if (confirm("Delete this entry?")) {
+            setNotes(prev => prev.filter(n => n.id !== id));
+        }
+    };
+
+    const getTypeIcon = (type: string) => {
+        switch(type) {
+            case 'Rule': return <ShieldAlert size={18} className="text-rose-500" />;
+            case 'Note': return <Bookmark size={18} className="text-indigo-500" />;
+            case 'MOM': return <ClipboardList size={18} className="text-emerald-500" />;
+            default: return <FileText size={18} />;
+        }
+    };
+
+    return (
+        <div className="space-y-8 animate-fade-in pb-20">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                <KPICard title="Active Rules" value={activeRules.filter(r => r.type === 'Rule').length.toString()} subtext="Property constraints" trend="up" icon={ShieldAlert} colorClass="bg-rose-500" />
+                <KPICard title="Minutes Meeting" value={activeRules.filter(r => r.type === 'MOM').length.toString()} subtext="Business reviews" trend="up" icon={ClipboardList} colorClass="bg-emerald-500" />
+                <KPICard title="General Notes" value={activeRules.filter(r => r.type === 'Note').length.toString()} subtext="Property specifics" trend="up" icon={Bookmark} colorClass="bg-indigo-500" />
+                <div className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm flex flex-col justify-center gap-2">
+                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">History Filter</p>
+                    <select 
+                        value={filterMonth} 
+                        onChange={(e) => setFilterMonth(e.target.value)}
+                        className="w-full bg-slate-50 border-none rounded-xl px-4 py-3 text-xs font-black text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
+                    >
+                        {availableMonths.map(m => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                </div>
+            </div>
+
+            <Card 
+                title={`Rules & Notes: ${filterMonth}`} 
+                action={
+                    <button 
+                        onClick={() => {setEditingNote(null); setIsModalOpen(true);}}
+                        className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100"
+                    >
+                        <Plus size={14}/> Add New Entry
+                    </button>
+                }
+            >
+                <div className="space-y-4 mt-4">
+                    {filteredNotes.length === 0 && (
+                        <div className="py-20 flex flex-col items-center justify-center opacity-20 grayscale">
+                            <FileText size={48} className="mb-4 text-slate-400" />
+                            <p className="text-sm font-black text-slate-400 uppercase tracking-widest">No entries for this period</p>
+                        </div>
+                    )}
+                    {filteredNotes.map(n => (
+                        <div key={n.id} className="group relative bg-white p-6 rounded-[32px] border border-slate-100 hover:border-indigo-200 hover:shadow-xl transition-all animate-scale-in">
+                            <div className="flex justify-between items-start mb-4">
+                                <div className="flex items-center gap-4">
+                                    <div className={`p-3 rounded-2xl ${n.type === 'Rule' ? 'bg-rose-50' : n.type === 'MOM' ? 'bg-emerald-50' : 'bg-indigo-50'}`}>
+                                        {getTypeIcon(n.type)}
+                                    </div>
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <h4 className="font-black text-slate-800 text-base tracking-tight">{n.title}</h4>
+                                            <span className={`px-2 py-0.5 rounded-lg text-[8px] font-black uppercase tracking-widest ${n.type === 'Rule' ? 'bg-rose-100 text-rose-600' : n.type === 'MOM' ? 'bg-emerald-100 text-emerald-600' : 'bg-indigo-100 text-indigo-600'}`}>
+                                                {n.type === 'MOM' ? 'Meeting Min.' : n.type}
+                                            </span>
+                                        </div>
+                                        <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest flex items-center gap-1 mt-0.5">
+                                            <Calendar size={10}/> {new Date(n.date).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' })}
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="flex gap-2">
+                                    <button onClick={() => {setEditingNote(n); setIsModalOpen(true);}} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all"><Edit size={16}/></button>
+                                    <button onClick={() => deleteNote(n.id)} className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"><Trash2 size={16}/></button>
+                                </div>
+                            </div>
+                            <div className="bg-slate-50/50 p-5 rounded-2xl border border-slate-50">
+                                <p className="text-sm text-slate-600 font-medium leading-relaxed whitespace-pre-line">{n.content}</p>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </Card>
+
+            {isModalOpen && (
+                <div className="fixed inset-0 z-[150] flex items-center justify-center bg-slate-900/60 backdrop-blur-xl p-4">
+                    <div className="bg-white w-full max-w-lg rounded-[48px] p-10 shadow-2xl border border-slate-100 animate-fade-in-up">
+                        <div className="flex justify-between items-center mb-8">
+                            <h3 className="text-2xl font-black text-slate-800 tracking-tight">{editingNote ? "Edit Entry" : "New Rule / Note"}</h3>
+                            <button onClick={() => setIsModalOpen(false)} className="p-2 bg-slate-50 text-slate-400 rounded-full hover:text-slate-600"><X size={20}/></button>
+                        </div>
+                        <form onSubmit={handleSaveNote} className="space-y-6">
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block ml-1">Type</label>
+                                    <select name="type" defaultValue={editingNote?.type || "Rule"} className="w-full bg-slate-50 border-none rounded-2xl px-6 py-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none">
+                                        <option value="Rule">Property Rule</option>
+                                        <option value="Note">General Note</option>
+                                        <option value="MOM">Minutes Meeting</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block ml-1">Date</label>
+                                    <input type="date" name="date" required defaultValue={editingNote?.date || new Date().toISOString().split('T')[0]} className="w-full bg-slate-50 border-none rounded-2xl px-6 py-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none" />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block ml-1">Subject / Title</label>
+                                <input type="text" name="title" required placeholder="Ex: Minimum Rate Threshold, Business Review Result..." defaultValue={editingNote?.title || ""} className="w-full bg-slate-50 border-none rounded-2xl px-6 py-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none" />
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block ml-1">Detailed Content</label>
+                                <textarea name="content" required rows={5} placeholder="Describe the rule, note, or meeting summary here..." defaultValue={editingNote?.content || ""} className="w-full bg-slate-50 border-none rounded-2xl px-6 py-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none resize-none"></textarea>
+                            </div>
+                            <button type="submit" className="w-full py-5 bg-indigo-600 text-white rounded-[28px] font-black text-xs uppercase tracking-widest hover:bg-indigo-700 shadow-2xl shadow-indigo-100 transition-all flex items-center justify-center gap-2">
+                                <Save size={18}/> {editingNote ? "Update Entry" : "Save Entry"}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
 
 const ReviewsView: React.FC<{ 
     reviews: any[],
@@ -4386,34 +5055,134 @@ const ReportsView: React.FC<{
   promotions: any[], 
   otaAnalyses: any[], 
   forecastData: ForecastDay[],
-  campaigns: Campaign[] 
-}> = ({ competitors, activeProperty, events, promotions, otaAnalyses, forecastData, campaigns }) => {
+  campaigns: Campaign[],
+  rulesNotes: PropertyRuleNote[]
+}> = ({ competitors, activeProperty, events, promotions, otaAnalyses, forecastData, campaigns, rulesNotes }) => {
   const [report, setReport] = useState("");
   const [loading, setLoading] = useState(false);
+  const [recommendations, setRecommendations] = useState("");
+  const [isRecLoading, setIsRecLoading] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  
+  // Chat AI State for Reports
+  const [reportChat, setReportChat] = useState<{role: 'user' | 'ai', text: string}[]>([
+    { role: 'ai', text: "Reporting AI is ready. I can analyze your campaign performance and suggest boosts or pickup optimizations. What would you like to discuss?" }
+  ]);
+  const [chatInput, setChatInput] = useState("");
+  const [isChatLoading, setIsChatLoading] = useState(false);
+
+  const reportRef = useRef<HTMLDivElement>(null);
+
+  // Filter for Current Month events only as requested
+  const today = new Date();
+  const currentMonth = today.getMonth();
+  const currentYear = today.getFullYear();
+  
+  const upcomingEvents = events.filter(e => {
+    const d = new Date(e.date);
+    return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
+  }).slice(0, 10);
 
   const generateExecutiveReport = async () => {
     setLoading(true);
     const dataSummary = {
       property: activeProperty.name,
       currentPrice: activeProperty.price,
+      targetARR: activeProperty.targetArr || activeProperty.price * 1.1,
+      targetOcc: activeProperty.targetOcc ? `${activeProperty.targetOcc}%` : "85%",
       competitors: competitors.map(c => ({ name: c.name, price: c.price })),
-      upcomingEvents: events.slice(0, 5).map(e => ({ name: e.name, date: e.date, impact: e.impact })),
+      currentMonthEvents: upcomingEvents.map(e => ({ name: e.name, date: e.date, impact: e.impact })),
       activePromotions: promotions.map(p => ({ name: p.name, discount: p.discount, status: p.status })),
+      campaigns: campaigns.filter(c => c.status === 'Active').map(c => ({
+        name: c.name,
+        targetMarket: c.targetMarket,
+        otaStrategy: c.platform,
+        terms: c.bookingPeriod || c.period
+      })),
+      propertyConstraints: rulesNotes.filter(n => n.propertyId === activeProperty.id && !n.isArchived).map(n => n.content),
       otaAuditInsights: otaAnalyses.slice(0, 2).map(a => a.comparisonSummary)
     };
 
-    const prompt = `As a Senior Revenue Manager, provide a concise but high-impact strategic executive summary for ${activeProperty.name}. 
-    Analyze the following data and provide 3 key actionable insights. 
+    const prompt = `As a Senior Revenue Manager, provide a high-impact intelligence report summary for ${activeProperty.name}. 
+    Focus on current month performance, target occupancy/ARR alignment, and campaign effectiveness.
+    Analyze the alignment between target market, OTA strategy, and campaign terms.
     Data: ${JSON.stringify(dataSummary)}`;
 
     try {
-      const res = await callGeminiAPI(prompt);
+      const res = await callGeminiAPI(prompt, "You are a Revenue Intelligence Specialist. Provide a sharp, data-driven executive summary including strategic alignment analysis.");
       setReport(res);
     } catch (e) {
-      console.error(e);
-      setReport("Failed to generate report. Please try again.");
+      setReport("Failed to generate report summary.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const getAiRecommendations = async () => {
+    setIsRecLoading(true);
+    try {
+        const prompt = `Based on these active campaigns: ${JSON.stringify(campaigns)} and promotions: ${JSON.stringify(promotions)}, 
+        give me 3 specific AI Recommendations to "Boost" performance for low pickup dates. 
+        Note: Focus on ${activeProperty.name}.`;
+        const res = await callGeminiAPI(prompt, "You are a Performance Marketing Expert for Hotels.");
+        setRecommendations(res);
+    } catch (e) {
+        setRecommendations("Gagal mengambil rekomendasi AI.");
+    } finally {
+        setIsRecLoading(false);
+    }
+  };
+
+  const handleReportChat = async () => {
+    if (!chatInput.trim()) return;
+    const userMsg = { role: 'user' as const, text: chatInput };
+    setReportChat(prev => [...prev, userMsg]);
+    setChatInput("");
+    setIsChatLoading(true);
+
+    try {
+        const prompt = `Discuss this report data with the user: 
+        Prop: ${activeProperty.name}. 
+        Campaigns: ${campaigns.length}. 
+        Events: ${upcomingEvents.length}. 
+        User says: ${chatInput}`;
+        const res = await callGeminiAPI(prompt, "You are an AI Revenue Consultant. Provide expert conversation based on report data.");
+        setReportChat(prev => [...prev, { role: 'ai', text: res }]);
+    } catch (e) {
+        setReportChat(prev => [...prev, { role: 'ai', text: "Maaf, sistem chat sedang tidak stabil." }]);
+    } finally {
+        setIsChatLoading(false);
+    }
+  };
+
+  const downloadPDF = async () => {
+    if (!reportRef.current) return;
+    setIsExporting(true);
+    try {
+        const { default: jsPDF } = await import('jspdf');
+        const { default: html2canvas } = await import('html2canvas');
+        
+        const element = reportRef.current;
+        const canvas = await html2canvas(element, {
+            scale: 2,
+            useCORS: true,
+            logging: false,
+            backgroundColor: '#ffffff'
+        });
+        
+        const imgData = canvas.toDataURL('image/png');
+        const pdf = new jsPDF('p', 'mm', 'a4');
+        const imgProps = pdf.getImageProperties(imgData);
+        const pdfWidth = pdf.internal.pageSize.getWidth();
+        const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
+        
+        pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+        pdf.save(`${activeProperty.name}_Intelligence_Report_${new Date().toISOString().split('T')[0]}.pdf`);
+    } catch (error) {
+        console.error("PDF Export failed:", error);
+        alert("Gagal mengunduh PDF.");
+    } finally {
+        setIsExporting(false);
     }
   };
 
@@ -4424,7 +5193,7 @@ const ReportsView: React.FC<{
   const priceIndex = avgCompPrice > 0 ? (activeProperty.price / avgCompPrice) * 100 : 100;
 
   return (
-    <div className="space-y-8 animate-fade-in pb-20">
+    <div className="space-y-8 animate-fade-in pb-20" ref={reportRef}>
       {/* Report Header */}
       <div className="bg-slate-900 p-10 rounded-[48px] border border-slate-800 shadow-2xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-indigo-500/10 rounded-full blur-[120px] -mr-64 -mt-64 animate-pulse"></div>
@@ -4440,14 +5209,26 @@ const ReportsView: React.FC<{
               <Building size={14}/> {activeProperty.name} &bull; <Calendar size={14}/> {new Date().toLocaleDateString('en-ID', { month: 'long', year: 'numeric' })}
             </p>
           </div>
-          <button 
-            onClick={generateExecutiveReport}
-            disabled={loading}
-            className="group px-8 py-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-[24px] font-black text-xs uppercase tracking-[0.2em] shadow-2xl shadow-indigo-600/30 transition-all flex items-center gap-3 disabled:opacity-50"
-          >
-            {loading ? <Loader size={16} className="animate-spin"/> : <Sparkles size={16} className="group-hover:rotate-12 transition-transform"/>}
-            {loading ? 'Synthesizing Data...' : 'Generate Executive Summary'}
-          </button>
+          <div className="flex gap-2">
+            <button 
+                id="btn-download-intelligence-pdf"
+                onClick={downloadPDF}
+                disabled={isExporting}
+                className="px-6 py-4 bg-white/10 hover:bg-white/20 text-white rounded-[24px] font-black text-xs uppercase tracking-widest transition-all flex items-center gap-2 border border-white/10 disabled:opacity-50"
+            >
+                {isExporting ? <Loader size={16} className="animate-spin"/> : <Download size={16}/>}
+                PDF Report
+            </button>
+            <button 
+                id="btn-generate-intelligence-summary"
+                onClick={generateExecutiveReport}
+                disabled={loading}
+                className="group px-8 py-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-[24px] font-black text-xs uppercase tracking-[0.2em] shadow-2xl shadow-indigo-600/30 transition-all flex items-center gap-3 disabled:opacity-50"
+            >
+                {loading ? <Loader size={16} className="animate-spin"/> : <Sparkles size={16} className="group-hover:rotate-12 transition-transform"/>}
+                {loading ? 'Synthesizing...' : 'Generate IQ Summary'}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-10">
@@ -4459,17 +5240,18 @@ const ReportsView: React.FC<{
           <div className="p-6 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-sm">
             <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Active Promos</p>
             <p className="text-2xl font-black text-white">{promotions.filter(p => p.status === 'Active').length}</p>
-            <p className="text-[9px] font-bold text-slate-500 mt-1">Across all OTAs</p>
+            <p className="text-[9px] font-bold text-slate-500 mt-1">Status: <span className="text-emerald-400 font-black">All Joined</span></p>
+          </div>
+          <div className="p-6 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-sm relative group">
+            <div className="absolute -top-2 -right-2 bg-pink-500 text-white text-[7px] font-black px-2 py-0.5 rounded-full animate-bounce">LOW PICKUP</div>
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Campaign Status</p>
+            <p className="text-2xl font-black text-white">{campaigns.filter(c => c.status === 'Active').length} Live</p>
+            <p className="text-[9px] font-bold text-slate-500 mt-1">Need Boost? <span className="text-rose-400">Yes</span></p>
           </div>
           <div className="p-6 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-sm">
-            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Market Health</p>
-            <p className="text-2xl font-black text-white">{events.length > 5 ? 'High' : 'Moderate'}</p>
-            <p className="text-[9px] font-bold text-slate-500 mt-1">Based on events</p>
-          </div>
-          <div className="p-6 bg-white/5 rounded-3xl border border-white/10 backdrop-blur-sm">
-            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Audit Score</p>
-            <p className="text-2xl font-black text-indigo-400">92/100</p>
-            <p className="text-[9px] font-bold text-slate-500 mt-1">Latest Content Audit</p>
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Visibility IQ</p>
+            <p className="text-2xl font-black text-indigo-400">Boosting</p>
+            <p className="text-[9px] font-bold text-slate-500 mt-1">Based on Audit Score</p>
           </div>
         </div>
       </div>
@@ -4477,14 +5259,14 @@ const ReportsView: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mt-12">
         {/* Main Insights Column */}
         <div className="lg:col-span-2 space-y-8">
-          {/* Executive Narrative */}
+          {/* 1. Executive Narrative & Recommendations */}
           {report && (
             <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm relative overflow-hidden animate-scale-in">
               <div className="flex items-center gap-3 mb-6">
                 <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600">
                   <Sparkles size={20}/>
                 </div>
-                <h3 className="text-xl font-black text-slate-800 tracking-tight">Executive Summary & Strategy</h3>
+                <h3 className="text-xl font-black text-slate-800 tracking-tight">Executive Summary & Intelligence</h3>
               </div>
               <div className="prose prose-slate max-w-none">
                 <div className="whitespace-pre-line text-sm leading-relaxed text-slate-600 font-medium">
@@ -4492,16 +5274,150 @@ const ReportsView: React.FC<{
                 </div>
               </div>
               <div className="mt-8 pt-8 border-t border-slate-50 flex justify-between items-center text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                <span>AI Generated Strategy</span>
+                <span>AI Generated IQ Analysis</span>
                 <div className="flex items-center gap-2">
-                  <ThumbsUp size={14} className="cursor-pointer hover:text-indigo-600"/>
-                  <ThumbsDown size={14} className="cursor-pointer hover:text-rose-600"/>
+                   <button 
+                    id="btn-get-boost-recommendations"
+                    onClick={getAiRecommendations}
+                    disabled={isRecLoading}
+                    className="flex items-center gap-2 bg-indigo-50 text-indigo-700 px-4 py-2 rounded-xl hover:bg-indigo-100 transition-all font-black"
+                   >
+                     {isRecLoading ? <Loader size={12} className="animate-spin"/> : <Zap size={12}/>}
+                     Get Boost Recommendations
+                   </button>
                 </div>
               </div>
+
+              {recommendations && (
+                  <div className="mt-6 p-6 bg-indigo-600 rounded-[32px] text-white animate-fade-in">
+                      <h4 className="text-sm font-black uppercase tracking-widest mb-4 flex items-center gap-2"><ArrowUp size={16} className="text-pink-400"/> AI Optimization Suggestions</h4>
+                      <div className="text-xs font-medium leading-relaxed opacity-90">
+                        <ReactMarkdown>{recommendations}</ReactMarkdown>
+                      </div>
+                  </div>
+              )}
             </div>
           )}
 
-          {/* Market Comparison Row */}
+          {/* 2. Property Rules & Business Review Notes */}
+          <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm relative overflow-hidden animate-fade-in-up">
+              <div className="flex items-center justify-between mb-8">
+                  <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 bg-rose-50 rounded-2xl flex items-center justify-center text-rose-600 shadow-sm shadow-rose-100">
+                          <ShieldAlert size={24}/>
+                      </div>
+                      <div>
+                          <h3 className="text-2xl font-black text-slate-800 tracking-tight">Rules & Business Review Notes</h3>
+                          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Ongoing Constraints & Meeting Minutes</p>
+                      </div>
+                  </div>
+                  <div className="flex -space-x-3">
+                      <div className="w-10 h-10 rounded-full border-4 border-white bg-indigo-500 flex items-center justify-center text-white font-black text-[10px]">GM</div>
+                      <div className="w-10 h-10 rounded-full border-4 border-white bg-rose-500 flex items-center justify-center text-white font-black text-[10px]">ON</div>
+                  </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {/* Rules & Notes List */}
+                  <div className="space-y-4">
+                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-4">Latest Active Rules</h4>
+                      {rulesNotes.filter(n => n.propertyId === activeProperty.id && n.type === 'Rule').slice(0, 3).map((rule, idx) => (
+                          <div key={idx} className="p-4 bg-rose-50/50 rounded-2xl border border-rose-100/50 flex gap-4 items-start">
+                              <div className="mt-1"><ShieldAlert size={14} className="text-rose-500" /></div>
+                              <div>
+                                  <p className="text-xs font-black text-slate-800 uppercase tracking-tight">{rule.title}</p>
+                                  <p className="text-[10px] text-slate-500 font-medium leading-relaxed mt-1 line-clamp-2">{rule.content}</p>
+                              </div>
+                          </div>
+                      ))}
+                      {rulesNotes.filter(n => n.propertyId === activeProperty.id && n.type === 'Rule').length === 0 && (
+                          <div className="py-8 bg-slate-50 rounded-2xl border border-dashed border-slate-200 flex flex-col items-center justify-center text-slate-300">
+                              <p className="text-[10px] font-black uppercase">No Active Rules</p>
+                          </div>
+                      )}
+                  </div>
+
+                  <div className="space-y-4">
+                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-4">Latest Meeting Minutes (MOM)</h4>
+                      {rulesNotes.filter(n => n.propertyId === activeProperty.id && n.type === 'MOM').slice(0, 3).map((mom, idx) => (
+                          <div key={idx} className="p-4 bg-emerald-50/50 rounded-2xl border border-emerald-100/50 flex gap-4 items-start">
+                              <div className="mt-1"><ClipboardList size={14} className="text-emerald-500" /></div>
+                              <div>
+                                  <p className="text-xs font-black text-slate-800 uppercase tracking-tight">{mom.title}</p>
+                                  <p className="text-[10px] text-slate-500 font-medium leading-relaxed mt-1 line-clamp-2">{mom.content}</p>
+                                  <p className="text-[8px] font-black text-emerald-600 uppercase mt-2">{mom.date}</p>
+                              </div>
+                          </div>
+                      ))}
+                      {rulesNotes.filter(n => n.propertyId === activeProperty.id && n.type === 'MOM').length === 0 && (
+                          <div className="py-8 bg-slate-50 rounded-2xl border border-dashed border-slate-200 flex flex-col items-center justify-center text-slate-300">
+                              <p className="text-[10px] font-black uppercase">No Recent MOM</p>
+                          </div>
+                      )}
+                  </div>
+              </div>
+
+              <div className="mt-8 pt-6 border-t border-slate-100 flex justify-between items-center bg-slate-50 -mx-10 -mb-10 px-10 py-6">
+                  <div className="flex items-center gap-4">
+                      <div className="text-[10px] font-black text-slate-400 uppercase">Current Month Coverage</div>
+                      <div className="px-3 py-1 bg-white rounded-lg text-[10px] font-black text-indigo-600 border border-slate-200 shadow-sm">{new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' })}</div>
+                  </div>
+                  <div className="text-[10px] font-black text-indigo-600 uppercase tracking-widest cursor-pointer hover:underline">View All History &rarr;</div>
+              </div>
+          </div>
+
+          {/* 3. Intelligence Chat Conversation */}
+          <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm">
+             <div className="flex items-center gap-3 mb-8">
+                <div className="w-12 h-12 bg-slate-900 rounded-2xl flex items-center justify-center text-white shadow-xl">
+                   <MessageCircle size={24}/>
+                </div>
+                <div>
+                   <h3 className="text-2xl font-black text-slate-800 tracking-tight">Intelligence Chat</h3>
+                   <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Real-time Performance Suggestion</p>
+                </div>
+             </div>
+
+             <div className="space-y-4 mb-8 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar flex flex-col">
+                {reportChat.map((msg, i) => (
+                    <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                        <div className={`max-w-[80%] p-4 rounded-[28px] text-sm font-medium ${
+                            msg.role === 'user' ? 'bg-indigo-600 text-white rounded-br-none' : 'bg-slate-50 text-slate-700 rounded-bl-none border border-slate-100'
+                        }`}>
+                            {msg.role === 'ai' ? <div className="prose-sm"><ReactMarkdown>{msg.text}</ReactMarkdown></div> : msg.text}
+                        </div>
+                    </div>
+                ))}
+                {isChatLoading && (
+                    <div className="flex justify-start">
+                        <div className="bg-slate-50 p-4 rounded-3xl rounded-bl-none border border-slate-100 italic text-slate-400 text-xs">
+                           Intelligence thinking...
+                        </div>
+                    </div>
+                )}
+             </div>
+
+             <div className="flex gap-2 p-2 bg-slate-50 rounded-[32px] border border-slate-200">
+                <input 
+                    id="input-report-chat"
+                    type="text" 
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleReportChat()}
+                    placeholder="Ask AI about boosts or campaign pickup..."
+                    className="flex-1 bg-transparent border-none outline-none px-6 font-bold text-sm text-slate-700"
+                />
+                <button 
+                    id="btn-send-report-chat"
+                    onClick={handleReportChat}
+                    className="w-12 h-12 bg-indigo-600 text-white rounded-full flex items-center justify-center hover:bg-indigo-700 transition-all shadow-lg"
+                >
+                    <Send size={18}/>
+                </button>
+             </div>
+          </div>
+
+          {/* 4. Secondary Data: Market Comparison, Promotions, & Campaigns */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
              <Card title="Price Positioning">
                 <div className="h-64 mt-4">
@@ -4530,9 +5446,9 @@ const ReportsView: React.FC<{
                 </div>
              </Card>
 
-             <Card title="Upcoming Demand">
+             <Card title="Upcoming Demand (Current Month Only)">
                 <div className="space-y-4 h-full">
-                  {events.slice(0, 5).map((event, idx) => (
+                  {upcomingEvents.map((event, idx) => (
                     <div key={idx} className="flex items-center justify-between p-3 bg-white border border-slate-100 rounded-2xl group hover:shadow-md transition-all">
                       <div className="flex items-center gap-3">
                         <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black ${
@@ -4551,12 +5467,11 @@ const ReportsView: React.FC<{
                       </div>
                     </div>
                   ))}
-                  {events.length === 0 && <div className="flex flex-col items-center justify-center py-10 opacity-20"><Calendar size={32}/><p className="text-[10px] font-black">No Events Found</p></div>}
+                  {upcomingEvents.length === 0 && <div className="flex flex-col items-center justify-center py-10 opacity-20"><Calendar size={32}/><p className="text-[10px] font-black">No Events for Current Month</p></div>}
                 </div>
              </Card>
           </div>
 
-          {/* Active Promotions Grid */}
           <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm">
              <div className="flex items-center justify-between mb-8">
                <div className="flex items-center gap-3">
@@ -4597,7 +5512,6 @@ const ReportsView: React.FC<{
              </div>
           </div>
 
-          {/* --- ACTIVE CAMPAIGNS TRACKING --- */}
           <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm animate-fade-in-up">
               <div className="flex items-center gap-3 mb-8">
                   <div className="w-12 h-12 bg-pink-50 rounded-2xl flex items-center justify-center text-pink-600 shadow-sm shadow-pink-100">
@@ -4735,10 +5649,11 @@ const ReportsView: React.FC<{
               <h3 className="text-xl font-black tracking-tight mb-2 relative z-10">Export Manager Report</h3>
               <p className="text-indigo-100 text-xs font-bold leading-relaxed mb-6 relative z-10">Download a full PDF summary of all market intelligence and pricing data.</p>
               <button 
-                onClick={() => alert("Report generation started...")}
-                className="w-full py-4 bg-white text-indigo-600 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:shadow-xl transition-all relative z-10"
+                onClick={downloadPDF}
+                disabled={isExporting}
+                className="w-full py-4 bg-white text-indigo-600 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:shadow-xl transition-all relative z-10 disabled:opacity-50"
               >
-                Compile PDF Report
+                {isExporting ? 'Generating PDF...' : 'Compile PDF Report'}
               </button>
            </div>
         </div>
@@ -4756,7 +5671,7 @@ const AdminView: React.FC<{
   setActivePropertyId: (id: string) => void
 }> = ({ competitors, setCompetitors, myProperties, setMyProperties, activePropertyId, setActivePropertyId }) => {
     const [name, setName] = useState("");
-    const [newProp, setNewProp] = useState<Partial<MyProperty>>({ name: "", price: 0, rating: 0, url: "" });
+    const [newProp, setNewProp] = useState<Partial<MyProperty>>({ name: "", price: 0, rating: 0, totalRooms: 0, url: "" });
 
     const handleAddProperty = () => {
       if (newProp.name && newProp.price) {
@@ -4765,12 +5680,13 @@ const AdminView: React.FC<{
           name: newProp.name,
           price: Number(newProp.price),
           rating: Number(newProp.rating) || 0,
+          totalRooms: Number(newProp.totalRooms) || 1,
           url: newProp.url || "",
           competitors: []
         };
         setMyProperties([...myProperties, prop]);
         setActivePropertyId(prop.id);
-        setNewProp({ name: "", price: 0, rating: 0, url: "" });
+        setNewProp({ name: "", price: 0, rating: 0, totalRooms: 0, url: "" });
       }
     };
 
@@ -4816,11 +5732,34 @@ const AdminView: React.FC<{
                     />
                     <input 
                       type="number"
-                      step="0.1"
                       className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
-                      placeholder="Rating (1-5)" 
-                      value={newProp.rating || ""} 
-                      onChange={e=>setNewProp({...newProp, rating: Number(e.target.value)})} 
+                      placeholder="Total Rooms" 
+                      value={newProp.totalRooms || ""} 
+                      onChange={e=>setNewProp({...newProp, totalRooms: Number(e.target.value)})} 
+                    />
+                  </div>
+                  <input 
+                    type="number"
+                    step="0.1"
+                    className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                    placeholder="Rating (1-5)" 
+                    value={newProp.rating || ""} 
+                    onChange={e=>setNewProp({...newProp, rating: Number(e.target.value)})} 
+                  />
+                  <div className="grid grid-cols-2 gap-4">
+                    <input 
+                      type="number"
+                      className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                      placeholder="Target Occupancy (%)" 
+                      value={newProp.targetOcc || ""} 
+                      onChange={e=>setNewProp({...newProp, targetOcc: Number(e.target.value)})} 
+                    />
+                    <input 
+                      type="number"
+                      className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                      placeholder="Target ARR (IDR)" 
+                      value={newProp.targetArr || ""} 
+                      onChange={e=>setNewProp({...newProp, targetArr: Number(e.target.value)})} 
                     />
                   </div>
                   <input 
@@ -4852,7 +5791,7 @@ const AdminView: React.FC<{
                       onChange={e=>handleUpdateActiveProperty({name: e.target.value})} 
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-2">
                       <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Base Price</label>
                       <input 
@@ -4863,6 +5802,15 @@ const AdminView: React.FC<{
                       />
                     </div>
                     <div className="space-y-2">
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Total Rooms</label>
+                      <input 
+                        type="number"
+                        className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                        value={activeProp.totalRooms} 
+                        onChange={e=>handleUpdateActiveProperty({totalRooms: Number(e.target.value)})} 
+                      />
+                    </div>
+                    <div className="space-y-2">
                       <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Rating</label>
                       <input 
                         type="number"
@@ -4870,6 +5818,26 @@ const AdminView: React.FC<{
                         className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
                         value={activeProp.rating} 
                         onChange={e=>handleUpdateActiveProperty({rating: Number(e.target.value)})} 
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Target Occ (%)</label>
+                      <input 
+                        type="number"
+                        className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                        value={activeProp.targetOcc || ""} 
+                        onChange={e=>handleUpdateActiveProperty({targetOcc: Number(e.target.value)})} 
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Target ARR</label>
+                      <input 
+                        type="number"
+                        className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
+                        value={activeProp.targetArr || ""} 
+                        onChange={e=>handleUpdateActiveProperty({targetArr: Number(e.target.value)})} 
                       />
                     </div>
                   </div>
@@ -4894,7 +5862,7 @@ const AdminView: React.FC<{
                         <Building size={16} className={activePropertyId === p.id ? 'text-indigo-600' : 'text-slate-400'}/>
                         <div>
                           <span className={`font-bold text-sm block ${activePropertyId === p.id ? 'text-indigo-700' : 'text-slate-700'}`}>{p.name}</span>
-                          <span className="text-[9px] text-slate-400 font-bold">Rp {(p.price || 0).toLocaleString()} • ★ {p.rating}</span>
+                          <span className="text-[9px] text-slate-400 font-bold">Rp {(p.price || 0).toLocaleString()} • ★ {p.rating} • {p.totalRooms} Rooms</span>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
