@@ -65,7 +65,8 @@ import {
   Square,
   ClipboardList,
   BookOpen,
-  Clock
+  Clock,
+  Briefcase
 } from 'lucide-react';
 import { 
   LineChart as ReLineChart, 
@@ -1409,12 +1410,18 @@ const App: React.FC = () => {
       
       Tugas:
       1. Sertakan SEMUA Public Holiday resmi di Indonesia untuk tahun 2026.
-      2. Sertakan event lokal, festival, konser, dan hari raya besar (Lebaran, Natal, Nyepi, dll) yang relevan untuk area tersebut.
-      3. Sertakan event atau holiday dari wilayah APAC (Asia-Pacific) dan ASEAN yang berpotensi membawa tamu internasional ke area ${selectedArea} (misal: Golden Week China/Japan, School Holiday Australia/Singapore, dll).
-      4. Berikan estimasi jumlah pengunjung (attendees) dan tingkat dampak (impact: High, Medium, Low) terhadap okupansi hotel.
+      2. Sertakan event lokal, festival, konser, dan hari raya besar (Lebaran, Natal, Nyepi, dll).
+      3. Sertakan event olahraga tahunan (Annual Sporting Events). 
+         CATATAN KHUSUS (GROUND TRUTH): Untuk Bali/Gianyar, "Maybank Marathon 2026" diadakan pada 21-23 Agustus 2026. Pastikan tanggal ini presisi.
+      4. Sertakan event berskala INTERNASIONAL (International Scale Events) seperti konferensi G20/ASEAN, festival musik internasional, dan event MICE.
+      5. Sertakan event atau holiday dari wilayah APAC (Asia-Pacific) dan ASEAN (misal: Golden Week, Australian School Holiday).
+      6. Berikan estimasi jumlah pengunjung (attendees) dan tingkat dampak (impact: High, Medium, Low).
       
-      Berikan data dalam format array objek EventData.
-      PENTING: Gunakan tanggal yang valid di tahun 2026.`;
+      PENTING:
+      - Gunakan tanggal yang valid di tahun 2026.
+      - INFORMASI HARUS PRESISI (EXACT DATES) untuk kebutuhan setup harga (surcharge).
+      - Jika event berlangsung beberapa hari (Running Dates), gunakan tanggal MULAI (Start Date) pada kolom 'date' dan jelaskan rentang lengkapnya di 'description'.
+      - Prioritaskan event yang sudah dikonfirmasi atau historis di bulan yang sama.`;
       
       const schema = {
         type: Type.ARRAY,
@@ -3480,7 +3487,7 @@ const EventsView: React.FC<{
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm">
         <div>
           <h3 className="text-xl font-black text-slate-800">Market Events & Seasons 2026</h3>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest">Connected to Gemini AI for real-time market intelligence</p>
+          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest">Connect to AI for Real-time International & Annual Event Intel</p>
         </div>
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
           <select 
@@ -3793,6 +3800,29 @@ const ForecastView: React.FC<{
   );
 };
 
+interface Promo {
+    id: string;
+    name: string;
+    discount: number;
+    bookingPeriod?: string;
+    stayPeriod?: string;
+    nonStackable?: boolean;
+}
+
+interface OtaLogic {
+    name: string;
+    commission: number;
+    color: string;
+    bg: string;
+    border: string;
+    calculationMethod?: string;
+    savedMainPromoId: string | null;
+    savedStackableIds: string[];
+    mainPromos: Promo[];
+    stackablePromos: Promo[];
+    scenarios?: { name: string, main: string, stack: string[] }[];
+}
+
 const PricingView: React.FC<{ 
     recommendations: any[], 
     onOptimize: () => void, 
@@ -3810,7 +3840,12 @@ const PricingView: React.FC<{
 }> = ({ recommendations, onOptimize, isLoading, barRate, setBarRate, promotions, setPromotions, onAnalyzeParity, parityAnalysis, isParityLoading, bookingUrl, onDeletePromotion, onAddPromotion }) => {
     const pendingCount = recommendations.filter(r => r.status === 'Pending').length;
     const [calcPrice, setCalcPrice] = useState<number>(barRate);
-    const [selectedOtaName, setSelectedOtaName] = useState('Trip.com');
+    const [selectedOtaName, setSelectedOtaName] = useStickyState('Trip.com', 'selected_ota_pricing_v1');
+
+    // Keep calcPrice synchronized with global dashboard barRate
+    useEffect(() => {
+        setCalcPrice(barRate);
+    }, [barRate]);
     const [selectedMainPromoId, setSelectedMainPromoId] = useState<string | null>(null);
     const [selectedStackableIds, setSelectedStackableIds] = useState<string[]>([]);
     const [isEditMode, setIsEditMode] = useState(false);
@@ -3818,14 +3853,21 @@ const PricingView: React.FC<{
     // Reverse calc state
     const [revSellingPrice, setRevSellingPrice] = useState<number>(500000);
     const [revTotalDiscount, setRevTotalDiscount] = useState<number>(20);
+    const [staticRates, setStaticRates] = useStickyState<any[]>([], 'ota_static_rates_v1');
+    const [b2bNett, setB2bNett] = useState<number>(400000);
+    const [b2bDisc, setB2bDisc] = useState<number>(10);
 
-    const [otaLogics, setOtaLogics] = useStickyState([
+    const [b2bOtaName, setB2bOtaName] = useState<string>('');
+    const [isManualOta, setIsManualOta] = useState<boolean>(false);
+
+    const [otaLogics, setOtaLogics] = useStickyState<OtaLogic[]>([
         { 
             name: 'Trip.com', 
             commission: 0.15, 
             color: 'text-blue-600', 
             bg: 'bg-blue-50',
             border: 'border-blue-100',
+            calculationMethod: 'Additive',
             savedMainPromoId: null,
             savedStackableIds: [],
             mainPromos: [
@@ -3853,6 +3895,7 @@ const PricingView: React.FC<{
             color: 'text-indigo-600', 
             bg: 'bg-indigo-50',
             border: 'border-indigo-100',
+            calculationMethod: 'Multiplicative',
             savedMainPromoId: null,
             savedStackableIds: [],
             mainPromos: [
@@ -3870,6 +3913,7 @@ const PricingView: React.FC<{
             color: 'text-rose-600', 
             bg: 'bg-rose-50',
             border: 'border-rose-100',
+            calculationMethod: 'Additive',
             savedMainPromoId: null,
             savedStackableIds: [],
             mainPromos: [
@@ -3886,15 +3930,21 @@ const PricingView: React.FC<{
             color: 'text-sky-600', 
             bg: 'bg-sky-50',
             border: 'border-sky-100',
-            savedMainPromoId: null,
-            savedStackableIds: [],
+            calculationMethod: 'Hybrid',
+            savedMainPromoId: 'basic-deal',
+            savedStackableIds: ['mobile-rate', 'member-rate', 'affiliate-rate'],
             mainPromos: [
-                { id: 'basic', name: 'Epic Sale', discount: 20, bookingPeriod: '1-7 May', stayPeriod: '1-31 May' },
+                { id: 'basic-deal', name: 'Basic Deal', discount: 45.14, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'epic-sale', name: 'Epic Sale', discount: 20, bookingPeriod: '1-7 May', stayPeriod: '1-31 May' },
             ],
             stackablePromos: [
-                { id: 'mobile', name: 'App Only Discount', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'mobile-rate', name: 'Mobile Rateplan', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'member-rate', name: 'Member Rateplan', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'affiliate-rate', name: 'Affiliate Rateplan', discount: 15, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
             ],
-            scenarios: []
+            scenarios: [
+                { name: 'Traveloka Full Stack', main: 'basic-deal', stack: ['mobile-rate', 'member-rate', 'affiliate-rate'] }
+            ]
         },
         { 
             name: 'Tiket.com', 
@@ -3902,6 +3952,7 @@ const PricingView: React.FC<{
             color: 'text-yellow-600', 
             bg: 'bg-yellow-50',
             border: 'border-yellow-100',
+            calculationMethod: 'Multiplicative',
             savedMainPromoId: null,
             savedStackableIds: [],
             mainPromos: [
@@ -3918,6 +3969,7 @@ const PricingView: React.FC<{
             color: 'text-amber-600', 
             bg: 'bg-amber-50', 
             border: 'border-amber-100',
+            calculationMethod: 'Additive',
             savedMainPromoId: null,
             savedStackableIds: [],
             mainPromos: [
@@ -3928,11 +3980,11 @@ const PricingView: React.FC<{
             ],
             scenarios: []
         },
-    ], 'ota_logics_v3');
+    ], 'ota_logics_v5');
 
     const resetToDefaults = () => {
         if (confirm('Reset all OTA calculator logic to defaults? This will erase your custom edits.')) {
-            localStorage.removeItem('ota_logics_v2');
+            localStorage.removeItem('ota_logics_v5');
             window.location.reload();
         }
     };
@@ -3951,38 +4003,133 @@ const PricingView: React.FC<{
     // Aggregate active promotions from all saved OTA setups
     useEffect(() => {
         const activeSummary: any[] = [];
+        
+        // Group by OTA for breakdown
         otaLogics.forEach(ota => {
-            if (ota.savedMainPromoId) {
+            if (ota.savedMainPromoId || (ota.savedStackableIds && ota.savedStackableIds.length > 0)) {
                 const main = ota.mainPromos?.find(p => p.id === ota.savedMainPromoId);
-                if (main) {
+                const stacks = ota.stackablePromos?.filter(p => ota.savedStackableIds?.includes(p.id)) || [];
+                
+                if (main || stacks.length > 0) {
+                    const isAdditive = (ota.calculationMethod || 'Additive') === 'Additive';
+                    
+                    let totalDiscount = 0;
+                    const breakdown: string[] = [];
+
+                    if (ota.calculationMethod === 'Hybrid') {
+                        // Hybrid Logic: (Base * (1 - Main%)) * (1 - SumAddons%)
+                        let channelSum = 0;
+                        stacks.forEach(s => {
+                            channelSum += s.discount;
+                            breakdown.push(`${s.name} (${s.discount}%)`);
+                        });
+                        
+                        const mainDisc = main ? main.discount : 0;
+                        if (main) breakdown.unshift(`${main.name} (${main.discount}%)`);
+
+                        const multiplier = (1 - mainDisc / 100) * (1 - channelSum / 100);
+                        totalDiscount = Number(((1 - multiplier) * 100).toFixed(2));
+                    } else if (isAdditive) {
+                        if (main) {
+                            totalDiscount += main.discount;
+                            breakdown.push(`${main.name} (${main.discount}%)`);
+                        }
+                        if (main && !main.nonStackable) {
+                            stacks.forEach(s => {
+                                totalDiscount += s.discount;
+                                breakdown.push(`${s.name} (${s.discount}%)`);
+                            });
+                        } else if (!main) {
+                             stacks.forEach(s => {
+                                totalDiscount += s.discount;
+                                breakdown.push(`${s.name} (${s.discount}%)`);
+                            });
+                        }
+                    } else {
+                        // Multiplicative
+                        let runningMultiplier = 1;
+                        if (main) {
+                            runningMultiplier *= (1 - main.discount / 100);
+                            breakdown.push(`${main.name} (${main.discount}%)`);
+                        }
+                        if (main && !main.nonStackable) {
+                            stacks.forEach(s => {
+                                runningMultiplier *= (1 - s.discount / 100);
+                                breakdown.push(`${s.name} (${s.discount}%)`);
+                            });
+                        } else if (!main) {
+                            stacks.forEach(s => {
+                                runningMultiplier *= (1 - s.discount / 100);
+                                breakdown.push(`${s.name} (${s.discount}%)`);
+                            });
+                        }
+                        totalDiscount = Number(((1 - runningMultiplier) * 100).toFixed(1));
+                    }
+
+                    // Calculate Selling Rate and Nett to Hotel
+                    const sellingVal = Math.round(barRate * (1 - totalDiscount / 100));
+                    const nettVal = Math.round(sellingVal * (1 - ota.commission));
+                    
+                    breakdown.push(`Selling: Rp ${sellingVal.toLocaleString()}`);
+                    breakdown.push(`Nett: Rp ${nettVal.toLocaleString()}`);
+
                     activeSummary.push({
-                        id: `${ota.name}-${main.id}`,
-                        name: `[${ota.name}] ${main.name}`,
-                        discount: main.discount,
-                        bookingPeriod: main.bookingPeriod,
-                        stayPeriod: main.stayPeriod,
-                        type: 'Percentage',
+                        id: `ota-${ota.name}`,
+                        name: `[${ota.name}] Combined Setup`,
+                        totalDiscount,
+                        breakdown,
+                        isMultiplicative: !isAdditive,
+                        otaName: ota.name,
                         status: 'Active'
                     });
                 }
             }
-            ota.savedStackableIds?.forEach(sid => {
-                const stack = ota.stackablePromos?.find(p => p.id === sid);
-                if (stack) {
-                    activeSummary.push({
-                        id: `${ota.name}-${stack.id}`,
-                        name: `[${ota.name}] ${stack.name}`,
-                        discount: stack.discount,
-                        bookingPeriod: stack.bookingPeriod,
-                        stayPeriod: stack.stayPeriod,
-                        type: 'Percentage',
-                        status: 'Active'
-                    });
-                }
+        });
+
+        // Add static rates
+        staticRates.forEach(rate => {
+            activeSummary.push({
+                ...rate,
+                status: 'Active'
             });
         });
+
         setPromotions(activeSummary);
-    }, [otaLogics]);
+    }, [otaLogics, staticRates, barRate]);
+
+    const handleAddOtaAutomatically = () => {
+        const name = prompt("Enter OTA Name (e.g. Pegipegi, Airbnb):");
+        if (!name) return;
+        const type = confirm("Use ADDITIVE logic? (OK = Additive, Cancel = Multiplicative)") ? 'Additive' : 'Multiplicative';
+        
+        const newOta = {
+            name,
+            commission: 0.18,
+            color: 'text-purple-600',
+            bg: 'bg-purple-50',
+            border: 'border-purple-100',
+            calculationMethod: type,
+            savedMainPromoId: 'basic',
+            savedStackableIds: ['mobile'],
+            mainPromos: [
+                { id: 'basic', name: 'Basic Discount', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'early', name: 'Early Bird', discount: 15, bookingPeriod: '7 days prior', stayPeriod: 'Anytime' },
+            ],
+            stackablePromos: [
+                { id: 'mobile', name: 'Mobile Rate', discount: 10, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+                { id: 'member', name: 'Member Rate', discount: 5, bookingPeriod: 'Anytime', stayPeriod: 'Anytime' },
+            ],
+            scenarios: [
+                { name: 'Basic + Mobile', main: 'basic', stack: ['mobile'] }
+            ]
+        };
+        
+        setOtaLogics([...otaLogics, newOta]);
+        setSelectedOtaName(name);
+        setSelectedMainPromoId('basic');
+        setSelectedStackableIds(['mobile']);
+        alert(`${name} added with ${type} logic and automatically saved to Active Promotions.`);
+    };
 
     const handleSaveOtaSetup = () => {
         const updatedLogics = otaLogics.map(o => {
@@ -4004,14 +4151,29 @@ const PricingView: React.FC<{
         { label: 'Base Rate (BAR)', value: calcPrice }
     ];
 
-    const additiveOtas = ['Trip.com', 'Agoda', 'Expedia'];
-    const isAdditive = additiveOtas.includes(selectedOtaName);
+    const isAdditive = (currentOta.calculationMethod || 'Additive') === 'Additive';
+    const isHybrid = currentOta.calculationMethod === 'Hybrid';
 
     let runningPrice = calcPrice;
     const mainPromo = currentOta.mainPromos?.find(p => p.id === selectedMainPromoId);
     
     if (mainPromo) {
-        if (isAdditive) {
+        if (isHybrid) {
+            // Hybrid Logic for Traveloka: (Base - Main Promotion) -> Kemudian dipotong (Total Add-on Sum)
+            const mainD = mainPromo.discount;
+            const priceAfterMain = calcPrice * (1 - mainD / 100);
+            steps.push({ label: `Main Promo: ${mainPromo.name}`, value: priceAfterMain, discount: mainD });
+            
+            let channelSum = 0;
+            currentOta.stackablePromos?.forEach(s => {
+                if (selectedStackableIds.includes(s.id)) {
+                    channelSum += s.discount;
+                }
+            });
+            
+            runningPrice = priceAfterMain * (1 - channelSum / 100);
+            steps.push({ label: `Hybrid Stack (Total Add-ons: ${channelSum}%)`, value: runningPrice, discount: channelSum });
+        } else if (isAdditive) {
             let totalDiscount = mainPromo.discount;
             if (!mainPromo.nonStackable) {
                 currentOta.stackablePromos?.forEach(s => {
@@ -4098,14 +4260,6 @@ const PricingView: React.FC<{
                                     />
                                 </div>
                             </div>
-                            <button 
-                                onClick={onAnalyzeParity}
-                                disabled={isParityLoading}
-                                className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-slate-800 transition-all disabled:opacity-50"
-                            >
-                                {isParityLoading ? <Loader size={14} className="animate-spin"/> : <RefreshCw size={14}/>}
-                                Check Parity with Booking.com
-                            </button>
                         </div>
                     </div>
 
@@ -4128,41 +4282,60 @@ const PricingView: React.FC<{
                             {promotions.length > 0 ? promotions.map(promo => (
                                 <div key={promo.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between group">
                                     <div className="flex-1">
-                                        <p className="font-black text-slate-800 text-[10px] uppercase tracking-tight">{promo.name}</p>
+                                        <div className="flex items-center gap-2">
+                                            <p className="font-black text-slate-800 text-[10px] uppercase tracking-tight">{promo.name}</p>
+                                            {promo.totalDiscount !== undefined && (
+                                                <span className="px-2 py-0.5 bg-rose-100 text-rose-700 text-[9px] font-black rounded-md">
+                                                    -{promo.totalDiscount}% Total
+                                                </span>
+                                            )}
+                                        </div>
                                         <div className="flex flex-wrap gap-2 mt-1">
-                                            <p className="text-[8px] font-bold text-slate-400 uppercase">-{promo.discount}% Discount</p>
-                                            {promo.bookingPeriod && <p className="text-[8px] font-bold text-indigo-400 uppercase">Book: {promo.bookingPeriod}</p>}
-                                            {promo.stayPeriod && <p className="text-[8px] font-bold text-emerald-400 uppercase">Stay: {promo.stayPeriod}</p>}
+                                            {promo.breakdown ? (
+                                                promo.breakdown.map((b: string, i: number) => (
+                                                    <p key={i} className="text-[8px] font-bold text-slate-400 uppercase bg-white px-2 py-0.5 rounded border border-slate-100 italic">
+                                                        {b}
+                                                    </p>
+                                                ))
+                                            ) : (
+                                                <>
+                                                    <p className="text-[8px] font-bold text-slate-400 uppercase">-{promo.discount}% Discount</p>
+                                                    {promo.bookingPeriod && <p className="text-[8px] font-bold text-indigo-400 uppercase">Book: {promo.bookingPeriod}</p>}
+                                                    {promo.stayPeriod && <p className="text-[8px] font-bold text-emerald-400 uppercase">Stay: {promo.stayPeriod}</p>}
+                                                </>
+                                            )}
+                                            {promo.isMultiplicative && (
+                                                <p className="text-[7px] font-bold text-amber-500 uppercase italic">(Multiplicative)</p>
+                                            )}
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-2">
-                                        <button 
-                                            onClick={() => {
-                                                const otaMatch = promo.name.match(/\[(.*?)\]/);
-                                                const otaName = otaMatch ? otaMatch[1] : null;
-                                                if (otaName) {
-                                                    setSelectedOtaName(otaName);
+                                        {promo.otaName && (
+                                            <button 
+                                                onClick={() => {
+                                                    setSelectedOtaName(promo.otaName);
                                                     document.getElementById('ota-calculator')?.scrollIntoView({ behavior: 'smooth' });
-                                                }
-                                            }}
-                                            className="p-2 text-slate-300 hover:text-indigo-600 hover:bg-white rounded-lg transition-all opacity-0 group-hover:opacity-100"
-                                            title="Edit in Calculator"
-                                        >
-                                            <Settings size={14}/>
-                                        </button>
+                                                }}
+                                                className="p-2 text-slate-300 hover:text-indigo-600 hover:bg-white rounded-lg transition-all opacity-0 group-hover:opacity-100"
+                                                title="Edit in Calculator"
+                                            >
+                                                <Settings size={14}/>
+                                            </button>
+                                        )}
                                         <button 
                                             onClick={() => {
-                                                const parts = promo.id.split('-');
-                                                const otaName = parts[0];
-                                                const pId = parts.slice(1).join('-');
-                                                const updatedLogics = otaLogics.map(o => {
-                                                    if (o.name === otaName) {
-                                                        if (o.savedMainPromoId === pId) return { ...o, savedMainPromoId: null };
-                                                        return { ...o, savedStackableIds: o.savedStackableIds?.filter(sid => sid !== pId) || [] };
-                                                    }
-                                                    return o;
-                                                });
-                                                setOtaLogics(updatedLogics);
+                                                if (promo.id.startsWith('ota-')) {
+                                                    const otaName = promo.otaName;
+                                                    const updatedLogics = otaLogics.map(o => {
+                                                        if (o.name === otaName) {
+                                                            return { ...o, savedMainPromoId: null, savedStackableIds: [] };
+                                                        }
+                                                        return o;
+                                                    });
+                                                    setOtaLogics(updatedLogics);
+                                                } else {
+                                                    setStaticRates(prev => prev.filter(r => r.id !== promo.id));
+                                                }
                                             }}
                                             className="p-2 text-slate-300 hover:text-rose-600 hover:bg-white rounded-lg transition-all opacity-0 group-hover:opacity-100"
                                             title="Remove from Summary"
@@ -4181,8 +4354,128 @@ const PricingView: React.FC<{
                         </div>
                     </div>
 
+                    {/* B2B / Static Rate Calculator */}
+                    <div className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm relative overflow-hidden">
+                        <div className="absolute top-0 right-0 p-4 opacity-5 pointer-events-none">
+                            <Calculator size={80} className="text-indigo-600"/>
+                        </div>
+                        <div className="flex items-center gap-3 mb-6 relative">
+                            <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600">
+                                <Briefcase size={20}/>
+                            </div>
+                            <h4 className="font-black text-slate-800 uppercase text-xs tracking-widest">B2B / Static Rate Calculator</h4>
+                        </div>
+                        <div className="space-y-4 relative">
+                            <div>
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Partner / OTA Name</label>
+                                <div className="flex gap-2">
+                                    {!isManualOta ? (
+                                        <select 
+                                            value={b2bOtaName}
+                                            onChange={(e) => {
+                                                if (e.target.value === 'MANUAL') {
+                                                    setIsManualOta(true);
+                                                    setB2bOtaName('');
+                                                } else {
+                                                    setB2bOtaName(e.target.value);
+                                                }
+                                            }}
+                                            className="flex-1 px-4 py-3 bg-slate-50 border-none rounded-2xl font-black text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm appearance-none"
+                                        >
+                                            <option value="">Select Platform...</option>
+                                            {otaLogics.map(o => <option key={o.name} value={o.name}>{o.name}</option>)}
+                                            <option value="MANUAL">+ Other Partner (Manual)</option>
+                                        </select>
+                                    ) : (
+                                        <div className="flex-1 relative">
+                                            <input 
+                                                type="text" 
+                                                placeholder="Enter Partner Name..."
+                                                value={b2bOtaName}
+                                                onChange={(e) => setB2bOtaName(e.target.value)}
+                                                className="w-full px-4 py-3 bg-slate-50 border-none rounded-2xl font-black text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm"
+                                            />
+                                            <button 
+                                                onClick={() => setIsManualOta(false)}
+                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500"
+                                            >
+                                                <X size={14}/>
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block">Selling Rate (Public Price)</label>
+                                <div className="relative">
+                                    <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-slate-400">Rp</span>
+                                    <input 
+                                        type="number" 
+                                        value={b2bNett}
+                                        onChange={(e) => setB2bNett(Number(e.target.value))}
+                                        className="w-full pl-12 pr-4 py-3 bg-slate-50 border-none rounded-2xl font-black text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm"
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block flex justify-between">
+                                    <span>Adjustable Discount (%)</span>
+                                    <span className="text-indigo-600 font-black">{b2bDisc}%</span>
+                                </label>
+                                <input 
+                                    type="range" 
+                                    min="0" 
+                                    max="50" 
+                                    step="1"
+                                    value={b2bDisc}
+                                    onChange={(e) => setB2bDisc(Number(e.target.value))}
+                                    className="w-full h-2 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                                />
+                                <div className="flex justify-between text-[8px] font-bold text-slate-300 uppercase mt-1">
+                                    <span>0%</span>
+                                    <span>25%</span>
+                                    <span>50%</span>
+                                </div>
+                            </div>
+                            
+                            <div className="p-4 bg-slate-900 rounded-2xl text-white">
+                                <div className="flex justify-between items-center">
+                                    <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Static Rate (Received by Hotel)</span>
+                                    <span className="text-xl font-black text-emerald-400">Rp {Math.round(b2bNett * (1 - b2bDisc / 100)).toLocaleString()}</span>
+                                </div>
+                            </div>
+
+                            <button 
+                                onClick={() => {
+                                    if (!b2bOtaName) {
+                                        alert("Please select or enter a Partner/OTA name.");
+                                        return;
+                                    }
+                                    const receivedRate = Math.round(b2bNett * (1 - b2bDisc / 100));
+                                    const newStatic = {
+                                        id: `static-${Date.now()}`,
+                                        name: `[Static/B2B] ${b2bOtaName}`,
+                                        totalDiscount: b2bDisc,
+                                        breakdown: [`Selling Rate: Rp ${b2bNett.toLocaleString()}`, `Static/Nett: Rp ${receivedRate.toLocaleString()}`],
+                                        rate: receivedRate
+                                    };
+                                    setStaticRates([...staticRates, newStatic]);
+                                    setB2bOtaName('');
+                                    setIsManualOta(false);
+                                    alert(`Static rate for ${b2bOtaName} saved!`);
+                                }}
+                                className="w-full py-3 bg-indigo-600 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-indigo-700 shadow-lg shadow-indigo-100 transition-all"
+                            >
+                                <Plus size={14}/> Save to Active Promotions
+                            </button>
+                        </div>
+                    </div>
+
                     {/* Reverse Calculator */}
-                    <div className="bg-slate-900 p-8 rounded-[40px] text-white shadow-xl">
+                    <div className="bg-slate-900 p-8 rounded-[40px] text-white shadow-xl relative overflow-hidden">
+                        <div className="absolute top-0 right-0 p-4 opacity-5 pointer-events-none">
+                            <RefreshCw size={80} className="text-white"/>
+                        </div>
                         <div className="flex items-center gap-3 mb-6">
                             <div className="w-10 h-10 bg-white/10 rounded-xl flex items-center justify-center text-white/80">
                                 <RefreshCw size={20}/>
@@ -4307,31 +4600,12 @@ const PricingView: React.FC<{
                             <div className="space-y-3">
                                 <div className="flex items-center justify-between px-1">
                                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Step 2: Select OTA Platform</label>
-                                    {isEditMode && (
-                                        <button 
-                                            onClick={() => {
-                                                const name = prompt("Enter OTA Name:");
-                                                if (name) {
-                                                    const newOta: any = {
-                                                        name,
-                                                        commission: 0.15,
-                                                        color: 'text-slate-600',
-                                                        bg: 'bg-slate-50',
-                                                        border: 'border-slate-100',
-                                                        savedMainPromoId: null,
-                                                        savedStackableIds: [],
-                                                        mainPromos: [],
-                                                        stackablePromos: [],
-                                                        scenarios: []
-                                                    };
-                                                    setOtaLogics([...otaLogics, newOta]);
-                                                }
-                                            }}
-                                            className="text-[10px] font-black text-indigo-600 uppercase"
-                                        >
-                                            + Add Custom OTA
-                                        </button>
-                                    )}
+                                    <button 
+                                        onClick={handleAddOtaAutomatically}
+                                        className="px-3 py-1 bg-emerald-100 text-emerald-700 hover:bg-emerald-200 rounded-lg text-[10px] font-black uppercase tracking-tight flex items-center gap-1 transition-all"
+                                    >
+                                        <Plus size={12}/> Create New OTA
+                                    </button>
                                 </div>
                                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                                     {otaLogics.map(ota => (
@@ -4757,9 +5031,11 @@ const PricingView: React.FC<{
                                     <Info size={14}/> {selectedOtaName} Terms & Conditions
                                 </p>
                                 <p className={`text-[10px] leading-relaxed font-medium ${isAdditive ? 'text-blue-600/80' : 'text-indigo-600/80'}`}>
-                                    {isAdditive 
-                                        ? `Platform ${selectedOtaName} menggunakan logic ADITIF. Diskon dari Basic Deal dan Member/Mobile akan dijumlahkan secara langsung sebelum memotong harga BAR. (Contoh: 54% + 10% = 64% Total Diskon).`
-                                        : `Platform ${selectedOtaName} menggunakan logic MULTIPLICATIVE (Layered). Diskon diterapkan secara bertahap satu per satu pada harga hasil potongan sebelumnya.`
+                                    {isHybrid 
+                                        ? `Platform ${selectedOtaName} menggunakan HYBRID LOGIC. Hitungannya: (Base Rate - Main Promotion) kemudian hasilnya dikurangi Total Penjumlahan Diskon Add-on (Mobile + Member + Affiliate).`
+                                        : isAdditive 
+                                            ? `Platform ${selectedOtaName} menggunakan logic ADITIF. Diskon dari Basic Deal dan Member/Mobile akan dijumlahkan secara langsung sebelum memotong harga BAR. (Contoh: 54% + 10% = 64% Total Diskon).`
+                                            : `Platform ${selectedOtaName} menggunakan logic MULTIPLICATIVE (Layered). Diskon diterapkan secara bertahap satu per satu pada harga hasil potongan sebelumnya.`
                                     }
                                     {selectedOtaName === 'Booking.com' && " Khusus Booking.com, perhitungan Nett sudah termasuk pemotongan VAT 11% dari biaya komisi dan Bank Fee 2.3%."}
                                 </p>
