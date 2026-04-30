@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { motion } from 'motion/react';
 import { 
   LayoutDashboard, 
   TrendingUp, 
@@ -21,6 +22,7 @@ import {
   Send, 
   Loader, 
   RefreshCw, 
+  RefreshCcw, 
   Clipboard, 
   Check, 
   ThumbsUp, 
@@ -2844,17 +2846,195 @@ const OtaCheckerView: React.FC<{
   );
 };
 
+const INITIAL_STANDARD_SETUPS = [
+  // --- NEW PROPERTY MODE ---
+  {
+    uid: 'setup-new-booking',
+    ota: 'Booking.com',
+    type: 'New',
+    strategy: 'Multi-Layered Penetration',
+    promotions: [
+      { name: 'Basic Deal', value: '56%', note: 'Core baseline' },
+      { name: 'Targeting (Mobile/Country)', value: '10%', note: 'Calculated one of them' },
+      { name: 'Member (Genius)', value: '10%', note: 'Loyalty stack' },
+      { name: 'Campaign (Gateway/Late/Early)', value: '60.4%', note: 'Seasonal layer' },
+      { name: 'Standalone (LTO/Black Friday)', value: '65%', note: 'Max discount cap' }
+    ],
+    logic: '1. Basic - Mobile/Country - Genius | 2. Campaign - Genius | 3. Standalone (Max discount, no other cuts).',
+    notes: 'Prioritaskan aktivasi Genius Level 3 untuk visibilitas maksimal.'
+  },
+  {
+    uid: 'setup-new-agoda',
+    ota: 'Agoda',
+    type: 'New',
+    strategy: 'Additive Growth Strategy',
+    promotions: [
+      { name: 'Basic Deal', value: '6.36%', note: 'Exclusive with Seasonal' },
+      { name: 'Seasonal Campaign', value: '20%', note: 'Exclusive with Basic' },
+      { name: 'Private Sale', value: '10%', note: 'Additive target' },
+      { name: 'Intl/Domestic', value: '10%', note: 'Additive target' },
+      { name: 'Bedsnetwork', value: '18%', note: 'Additive target' }
+    ],
+    logic: 'Hitungannya: (Basic OR Seasonal) + (Private sale + Intl/domestic + Bedsnetwork) Additive.',
+    notes: 'Agoda sangat efektif dengan Private Sale labels dan Bedsnetwork untuk volume.'
+  },
+  {
+    uid: 'setup-new-tiket',
+    ota: 'Tiket.com',
+    type: 'New',
+    strategy: 'Domestic Dominance',
+    promotions: [
+      { name: 'Basic Deal', value: '56%', note: 'Base baseline' },
+      { name: 'Targeting (EPD)', value: '10%', note: 'Targeting layer' },
+      { name: 'Blibli Reward', value: '10%', note: 'Member loyalty' },
+      { name: 'Cross/Affiliate/Corp/Geo', value: '10%', note: 'Expansion layer' }
+    ],
+    logic: 'Menggunakan perhitungan multiplicative seperti Booking.com: Basic - Targeting - Member.',
+    notes: 'Manfaatkan Blibli ecosystem correlation untuk traffic cross-selling.'
+  },
+  {
+    uid: 'setup-new-traveloka',
+    ota: 'Traveloka',
+    type: 'New',
+    strategy: 'Hybrid Conversion Balance',
+    promotions: [
+      { name: 'Basic Deal', value: '45.14%', note: 'Primary base' },
+      { name: 'Mobile Rateplan', value: '10%', note: 'Channel additive' },
+      { name: 'Member Rateplan', value: '10%', note: 'Channel additive' },
+      { name: 'Affiliate Rateplan', value: '15%', note: 'Channel additive' }
+    ],
+    logic: 'Hitungannya: Basic Deal - (Mobile rateplan + Member rateplan + Affiliate rateplan) Multiplicative dari Basic.',
+    notes: 'Align dengan campaign LokaEngine untuk memaksimalkan ROI.'
+  },
+  {
+    uid: 'setup-new-expedia',
+    ota: 'Expedia',
+    type: 'New',
+    strategy: 'Standalone Channel Logic',
+    promotions: [
+      { name: 'Basic + Member', value: '64.36%', note: '60.4% + 3.96%' },
+      { name: 'Mobile + Member', value: '64.36%', note: 'Standalone combination' },
+      { name: 'Geo + Member', value: '64.36%', note: 'Standalone combination' },
+      { name: 'Package + Member', value: '64.36%', note: 'Standalone combination' },
+      { name: 'Campaign Seasonal', value: '64.36%', note: 'Standalone' }
+    ],
+    logic: 'Tiap promotion (Basic, Mobile, Geo, Package) akan ditambahkan dengan member sehingga berdiri sendiri.',
+    notes: 'Expedia sangat kuat di market North America dan package-driven bookings.'
+  },
+  {
+    uid: 'setup-new-trip',
+    ota: 'Trip.com',
+    type: 'New',
+    strategy: 'Asian Market Focus',
+    promotions: [
+      { name: 'Basic Deal', value: '54.36%', note: 'Core yield' },
+      { name: 'Tripplus', value: '10%', note: 'Member loyalty' },
+      { name: 'Campaign Promotion', value: 'Varies', note: 'Standalone layer' }
+    ],
+    logic: 'Semua promotion bersifat additive. Khusus coinplus: (BAR - coinplus) - (basic deal + tripplus).',
+    notes: 'Sangat efektif untuk inbound market China dan Asia Timur.'
+  },
+
+  // --- EXISTING PROPERTY MODE ---
+  {
+    uid: 'setup-exist-booking',
+    ota: 'Booking.com',
+    type: 'Existing',
+    strategy: 'Yield Hygiene Audit',
+    promotions: [
+      { name: 'Basic Audit', value: '56%', note: 'Review baseline consistency' },
+      { name: 'Targeting Review', value: '10%', note: 'Check performance' },
+      { name: 'Genius Tier 3', value: '15%', note: 'Advanced loyalty' }
+    ],
+    logic: 'Audit existing layers dan pastikan tidak ada kebocoran (leakage) di stacking logic.',
+    notes: 'Review visibility score dan Preferred Partner status.'
+  },
+  {
+    uid: 'setup-exist-agoda',
+    ota: 'Agoda',
+    type: 'Existing',
+    strategy: 'Optimization Audit',
+    promotions: [
+      { name: 'Basic/Seasonal Sync', value: 'Adjusted', note: 'Fix stacking errors' },
+      { name: 'VIP Gold Audit', value: '18%', note: 'Loyalty performance' }
+    ],
+    logic: 'Konsolidasi multiple overlapping deals dan pastikan parity dengan OTA lain.',
+    notes: 'Perbaiki mapping yang double count di Channel Manager.'
+  },
+  {
+    uid: 'setup-exist-tiket',
+    ota: 'Tiket.com',
+    type: 'Existing',
+    strategy: 'Performance Review',
+    promotions: [
+      { name: 'EPD Audit', value: '10%', note: 'Conversion check' },
+      { name: 'Blibli Sync', value: '10%', note: 'Ecosystem check' }
+    ],
+    logic: 'Review multiplicative logic dan pastikan alignment dengan campaign besar.',
+    notes: 'Gunakan fitur Blibli Reward untuk push volume weekend.'
+  },
+  {
+    uid: 'setup-exist-traveloka',
+    ota: 'Traveloka',
+    type: 'Existing',
+    strategy: 'Channel Manager Audit',
+    promotions: [
+      { name: 'Basic Alignment', value: 'Sync', note: 'Check BAR consistency' },
+      { name: 'LokaEngine Review', value: 'Active', note: 'AI optimization' }
+    ],
+    logic: 'Reset promo yang sudah expired tapi masih active di backend CMS.',
+    notes: 'Pastikan inventory parity dengan channel direct.'
+  },
+  {
+    uid: 'setup-exist-trip',
+    ota: 'Trip.com',
+    type: 'Existing',
+    strategy: 'Yield Optimization',
+    promotions: [
+      { name: 'Basic Deal Audit', value: '54.36%', note: 'Alignment check' },
+      { name: 'Tripplus Review', value: '10%', note: 'Member check' }
+    ],
+    logic: 'Audit total diskon. Basic + Tripplus logic check. Verifikasi coinplus logic.',
+    notes: 'Review performance dari market China pasca-pembukaan border.'
+  },
+  {
+    uid: 'setup-exist-expedia',
+    ota: 'Expedia',
+    type: 'Existing',
+    strategy: 'Corporate & Member Focus',
+    promotions: [
+      { name: 'Package Rate', value: '20%', note: 'Bundle focus' },
+      { name: 'Member ONLY', value: '10%', note: 'Loyalty sync' }
+    ],
+    logic: 'Align with business traveler segment requirements.',
+    notes: 'Audit inventory connectivity.'
+  }
+];
+
 const SOPView: React.FC<{ 
   data: any[], 
   setData: (val: any[]) => void, 
   activeSopId: string | null, 
   setActiveSopId: (val: string | null) => void 
 }> = ({ data, setData, activeSopId, setActiveSopId }) => {
+  const [selectedCat, setSelectedCat] = useStickyState('Standard Setup', 'ecommerce_sop_tab_v600');
   const [isEditMode, setIsEditMode] = useState(false);
+  const [standardSetups, setStandardSetups] = useStickyState(INITIAL_STANDARD_SETUPS, 'ecommerce_standard_setup_v600');
+  const [propertyType, setPropertyType] = useStickyState<'New' | 'Existing'>('New', 'property_type_v600');
+  const [expandedOtas, setExpandedOtas] = useState<string[]>(INITIAL_STANDARD_SETUPS.map(s => s.uid));
+  
   const activeSop = data.find(s => s.id === activeSopId) || data[0];
 
   const handleUpdateSop = (updatedSop: any) => {
     setData(data.map(s => s.id === updatedSop.id ? updatedSop : s));
+  };
+
+  const handleUpdateSetup = (updatedSetup: any) => {
+    setStandardSetups(standardSetups.map((s: any) => s.uid === updatedSetup.uid ? updatedSetup : s));
+  };
+
+  const toggleOta = (uid: string) => {
+    setExpandedOtas(prev => prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]);
   };
 
   const handleAddStep = () => {
@@ -2873,56 +3053,340 @@ const SOPView: React.FC<{
     handleUpdateSop({ ...activeSop, steps: updatedSteps });
   };
 
+  const menuItems = ['Standard Setup', 'SOP Catalogue', 'Performance Audit'];
+
   return (
     <div className="p-8 space-y-8 animate-fade-in custom-scrollbar overflow-y-auto h-full pb-32">
-      <div className="flex flex-col lg:flex-row gap-8">
-        {/* Sidebar SOP List */}
-        <aside className="w-full lg:w-80 space-y-4">
-          <div className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm space-y-4">
-            <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest px-2">SOP Catalogue</h3>
-            <div className="space-y-1">
-              {data.map(sop => (
-                <button 
-                  key={sop.id} 
-                  onClick={() => { setActiveSopId(sop.id); setIsEditMode(false); }}
-                  className={`w-full text-left px-4 py-3 rounded-2xl text-[11px] font-black uppercase tracking-tight transition-all border ${
-                    activeSopId === sop.id || (!activeSopId && data[0].id === sop.id)
-                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg shadow-indigo-100'
-                    : 'bg-white border-transparent text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {sop.title}
-                </button>
-              ))}
-            </div>
-            <button 
-              onClick={() => {
-                const title = prompt("SOP Title:");
-                if (title) {
-                  const newSop = { id: `sop-${Date.now()}`, title, definition: '', subjects: ['Revenue'], policy: '', steps: [] };
-                  setData([...data, newSop]);
-                  setActiveSopId(newSop.id);
-                }
-              }}
-              className="w-full py-3 bg-slate-50 text-slate-400 hover:text-indigo-600 rounded-2xl border border-dashed border-slate-200 transition-all flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-[0.2em]"
+      {/* Top Category Toggle */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-50/20 rounded-full blur-3xl -mr-32 -mt-32"></div>
+        <div className="relative z-10">
+          <h2 className="text-3xl font-black text-slate-800 tracking-tight">Ecommerce SOP</h2>
+          <p className="text-slate-400 font-bold text-xs uppercase tracking-[0.2em] mt-1">Operational Standards & Commercial Strategy</p>
+        </div>
+        <div className="relative z-10 flex bg-slate-50 p-1.5 rounded-2xl border border-slate-100">
+          {menuItems.map(item => (
+            <button
+              key={item}
+              onClick={() => setSelectedCat(item)}
+              className={`px-6 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all ${
+                selectedCat === item 
+                ? 'bg-white text-indigo-600 shadow-sm' 
+                : 'text-slate-400 hover:text-slate-600'
+              }`}
             >
-              <Plus size={14}/> Add New SOP
+              {item}
             </button>
-          </div>
-        </aside>
+          ))}
+        </div>
+      </div>
 
-        {/* SOP Content */}
-        <div className="flex-1 space-y-8">
+      {selectedCat === 'Standard Setup' && (
+        <div className="space-y-12">
+          {/* Sub-Header & Controls */}
+          <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm gap-8 relative overflow-hidden">
+            <div className="absolute top-0 left-0 w-32 h-64 bg-indigo-50/30 -ml-16 rounded-full blur-3xl"></div>
+            <div className="relative z-10 space-y-2">
+              <h3 className="text-xl font-black text-slate-800">Master Setup Catalogue</h3>
+              <p className="text-xs font-bold text-slate-400 max-w-md">Reference guide for new property penetration and existing property yield optimization.</p>
+            </div>
+            
+            <div className="flex flex-col md:flex-row gap-4 w-full xl:w-auto relative z-10">
+              <div className="flex gap-2 p-1.5 bg-slate-50 rounded-2xl border border-slate-100">
+                <button 
+                  onClick={() => setPropertyType('New')}
+                  className={`px-8 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${propertyType === 'New' ? 'bg-indigo-600 text-white shadow-xl shadow-indigo-100' : 'text-slate-400 hover:bg-white hover:text-slate-600'}`}
+                >
+                  <Sparkles size={14} className="inline mr-2"/> New Property
+                </button>
+                <button 
+                  onClick={() => setPropertyType('Existing')}
+                  className={`px-8 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${propertyType === 'Existing' ? 'bg-indigo-600 text-white shadow-xl shadow-indigo-100' : 'text-slate-400 hover:bg-white hover:text-slate-600'}`}
+                >
+                  <Building size={14} className="inline mr-2"/> Claim / Existing
+                </button>
+              </div>
+              
+              <button 
+                onClick={() => {
+                  const name = prompt("Enter OTA Name:");
+                  if(name) {
+                    const newSetup = { 
+                      uid: `setup-${Date.now()}`,
+                      ota: name, 
+                      type: propertyType, 
+                      strategy: 'Standard Penetration Strategy', 
+                      promotions: [{ name: 'Basic Deal', value: '10%', note: 'Baseline' }], 
+                      logic: 'Basic -> Member',
+                      notes: 'Custom notes here.'
+                    };
+                    setStandardSetups([newSetup, ...standardSetups]);
+                    setExpandedOtas((prev: string[]) => [newSetup.uid, ...prev]);
+                  }
+                }}
+                className="bg-slate-900 text-white px-8 py-4 rounded-2xl hover:bg-slate-800 transition-all shadow-xl shadow-slate-100 flex items-center justify-center gap-3 text-[11px] font-black uppercase tracking-widest active:scale-95"
+              >
+                <Plus size={18} /> Add Custom OTA
+              </button>
+            </div>
+          </div>
+
+          {/* Setup List (Accordion Style) */}
+          <div className="grid grid-cols-1 gap-6">
+            {standardSetups.filter((s: any) => s.type === propertyType).map((setup: any) => {
+              const isOpen = expandedOtas.includes(setup.uid);
+              return (
+                <motion.div 
+                  key={setup.uid}
+                  layout 
+                  className="bg-white rounded-[40px] border border-slate-100 shadow-sm overflow-hidden group"
+                >
+                  {/* Collapsed Header */}
+                  <div 
+                    onClick={() => toggleOta(setup.uid)}
+                    className="p-8 flex items-center justify-between cursor-pointer hover:bg-slate-50 transition-colors"
+                  >
+                    <div className="flex items-center gap-6">
+                      <div className={`w-14 h-14 rounded-3xl flex items-center justify-center text-white shadow-lg transition-transform group-hover:scale-110 ${isOpen ? 'bg-indigo-600 rotate-0' : 'bg-slate-800 -rotate-3'}`}>
+                        <Globe size={24} />
+                      </div>
+                      <div>
+                        <h4 className="text-[10px] font-black text-indigo-500 uppercase tracking-[0.2em] mb-1">{setup.strategy}</h4>
+                        <h3 className="text-2xl font-black text-slate-800 tracking-tight flex items-center gap-3">
+                          {setup.ota}
+                          <span className={`text-[10px] px-2 py-0.5 rounded-md ${setup.type === 'New' ? 'bg-emerald-50 text-emerald-600' : 'bg-blue-50 text-blue-600'}`}>
+                            {setup.type}
+                          </span>
+                        </h3>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-4">
+                      <div className="text-right hidden md:block">
+                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Pricing Layers</p>
+                        <p className="text-lg font-black text-slate-800">{setup.promotions.length} Modules</p>
+                      </div>
+                      <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${isOpen ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-50 text-slate-400'}`}>
+                        <ChevronDown size={20} className={`transform transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                      </div>
+                    </div>
+                  </div>
+                  {/* Expanded Content */}
+                  {isOpen && (
+                    <motion.div 
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      className="border-t border-slate-50 bg-white"
+                    >
+                      <div className="p-10 grid grid-cols-1 lg:grid-cols-12 gap-10">
+                        {/* Left: Promotions Table */}
+                        <div className="lg:col-span-7 space-y-6">
+                          <div className="flex justify-between items-center">
+                            <h5 className="text-[11px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                              <Tag size={14}/> Commercial Structure
+                            </h5>
+                            <button 
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const pName = prompt("Label Name:");
+                                if(pName) {
+                                  const updated = { ...setup, promotions: [...setup.promotions, { name: pName, value: '-', note: 'Detail' }] };
+                                  handleUpdateSetup(updated);
+                                }
+                              }}
+                              className="text-[10px] font-black text-indigo-600 hover:underline"
+                            >
+                              + Add Layer
+                            </button>
+                          </div>
+                          
+                          <div className="space-y-4">
+                            {setup.promotions.map((p: any, idx: number) => (
+                              <div key={idx} className="flex items-center gap-4 p-6 bg-slate-50 rounded-3xl border border-slate-100 group relative">
+                                <div className="w-10 h-10 bg-white rounded-2xl flex items-center justify-center font-black text-slate-400 text-xs shadow-sm">
+                                  {idx + 1}
+                                </div>
+                                <div className="flex-1">
+                                  {isEditMode ? (
+                                    <input 
+                                      type="text" 
+                                      value={p.name} 
+                                      onChange={(e) => {
+                                        const newPromos = [...setup.promotions];
+                                        newPromos[idx].name = e.target.value;
+                                        handleUpdateSetup({ ...setup, promotions: newPromos });
+                                      }}
+                                      className="text-sm font-black text-slate-800 bg-white border-none rounded-lg px-2 w-full outline-none focus:ring-1 focus:ring-indigo-500"
+                                    />
+                                  ) : (
+                                    <p className="text-sm font-black text-slate-800">{p.name}</p>
+                                  )}
+                                  {isEditMode ? (
+                                    <input 
+                                      type="text" 
+                                      value={p.note} 
+                                      onChange={(e) => {
+                                        const newPromos = [...setup.promotions];
+                                        newPromos[idx].note = e.target.value;
+                                        handleUpdateSetup({ ...setup, promotions: newPromos });
+                                      }}
+                                      className="text-[10px] font-bold text-slate-400 w-full bg-white border-none rounded-lg px-2 mt-1 outline-none focus:ring-1 focus:ring-indigo-500"
+                                    />
+                                  ) : (
+                                    <p className="text-[10px] font-bold text-slate-400 leading-tight">{p.note}</p>
+                                  )}
+                                </div>
+                                <div className="text-right">
+                                  {isEditMode ? (
+                                    <input 
+                                      type="text" 
+                                      value={p.value} 
+                                      onChange={(e) => {
+                                        const newPromos = [...setup.promotions];
+                                        newPromos[idx].value = e.target.value;
+                                        handleUpdateSetup({ ...setup, promotions: newPromos });
+                                      }}
+                                      className="text-lg font-black text-indigo-600 bg-white border-none rounded-lg px-2 w-20 text-right outline-none focus:ring-1 focus:ring-indigo-500"
+                                    />
+                                  ) : (
+                                    <div className="text-lg font-black text-indigo-600">{p.value}</div>
+                                  )}
+                                  <div className="text-[9px] font-black text-slate-300 uppercase tracking-widest">Yield %</div>
+                                </div>
+                                {isEditMode && (
+                                  <button 
+                                    onClick={() => {
+                                      const newPromos = setup.promotions.filter((_: any, i: number) => i !== idx);
+                                      handleUpdateSetup({ ...setup, promotions: newPromos });
+                                    }}
+                                    className="absolute -top-2 -right-2 bg-rose-500 text-white p-1 rounded-full shadow-lg"
+                                  >
+                                    <X size={10}/>
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Right: Logic & Notes */}
+                        <div className="lg:col-span-5 space-y-8">
+                          <div className="p-8 bg-indigo-50 border border-indigo-100 rounded-[32px] space-y-4">
+                            <div className="flex justify-between items-center">
+                              <h5 className="text-[11px] font-black text-indigo-600 uppercase tracking-widest flex items-center gap-2">
+                                <Calculator size={14}/> Operational Logic
+                              </h5>
+                            </div>
+                            {isEditMode ? (
+                              <textarea 
+                                value={setup.logic}
+                                onChange={(e) => handleUpdateSetup({ ...setup, logic: e.target.value })}
+                                className="w-full bg-white border-none rounded-2xl p-4 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-32"
+                              />
+                            ) : (
+                              <p className="text-xs font-bold text-indigo-900 leading-relaxed italic whitespace-pre-wrap">
+                                "{setup.logic}"
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="p-8 bg-slate-900 text-white rounded-[32px] space-y-4 relative overflow-hidden group">
+                            <div className="absolute top-0 right-0 w-24 h-24 bg-white/5 rounded-full blur-xl -mr-12 -mt-12 group-hover:bg-white/10 transition-colors"></div>
+                            <h5 className="text-[11px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-2 relative z-10">
+                              <Info size={14}/> Strategic Insight
+                            </h5>
+                            {isEditMode ? (
+                              <textarea 
+                                value={setup.notes}
+                                onChange={(e) => handleUpdateSetup({ ...setup, notes: e.target.value })}
+                                className="w-full bg-white/10 border border-white/20 text-white rounded-2xl p-4 text-xs font-bold outline-none h-32"
+                              />
+                            ) : (
+                              <p className="text-xs font-medium text-slate-300 leading-relaxed relative z-10 whitespace-pre-wrap">
+                                {setup.notes}
+                              </p>
+                            )}
+                          </div>
+                          
+                          <div className="flex gap-4">
+                            <button 
+                              onClick={() => setIsEditMode(!isEditMode)}
+                              className={`flex-1 py-4 rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 transition-all ${isEditMode ? 'bg-emerald-500 text-white shadow-xl shadow-emerald-100' : 'bg-slate-800 text-white hover:bg-slate-700 shadow-xl shadow-slate-100'}`}
+                            >
+                              {isEditMode ? <><Check size={14}/> Save Setup</> : <><Edit size={14}/> Customize Detail</>}
+                            </button>
+                            <button 
+                              onClick={() => {
+                                if(confirm("Delete this OTA configuration?")) {
+                                  setStandardSetups(standardSetups.filter((s: any) => s.uid !== setup.uid));
+                                }
+                              }}
+                              className="p-4 bg-rose-50 text-rose-500 rounded-2xl hover:bg-rose-100 transition-all border border-rose-100"
+                            >
+                              <Trash2 size={20}/>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+              </motion.div>
+            );
+          })}
+          </div>
+        </div>
+      )}
+
+      {selectedCat === 'SOP Catalogue' && (
+        <div className="space-y-8">
+          <div className="flex flex-col md:flex-row gap-6">
+            <div className="flex-1 bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm flex items-center gap-4">
+              <div className="p-3 bg-slate-50 text-slate-400 rounded-2xl">
+                <Search size={24} />
+              </div>
+              <div className="flex-1 space-y-1">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Selection Catalogue</p>
+                <select 
+                  value={activeSopId || (data.length > 0 ? data[0].id : '')}
+                  onChange={(e) => setActiveSopId(e.target.value)}
+                  className="w-full bg-transparent border-none p-0 text-xl font-black text-slate-800 outline-none cursor-pointer"
+                >
+                  {data.map(sop => (
+                    <option key={sop.id} value={sop.id}>{sop.title}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex items-center gap-4">
+               <button 
+                onClick={() => {
+                  const title = prompt("SOP Title:");
+                  if (title) {
+                    const newSop = { id: `sop-${Date.now()}`, title, definition: '', subjects: ['Revenue'], policy: '', steps: [] };
+                    setData([...data, newSop]);
+                    setActiveSopId(newSop.id);
+                  }
+                }}
+                className="h-full px-8 bg-indigo-600 text-white rounded-[32px] font-black text-[11px] uppercase tracking-[0.2em] shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition-all flex items-center gap-3"
+              >
+                <Plus size={18}/> New SOP
+              </button>
+            </div>
+          </div>
+
           {activeSop && (
-            <>
-              {/* Header */}
+            <motion.div 
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="space-y-8"
+            >
+              {/* Header Content */}
               <div className="bg-white p-10 rounded-[48px] border border-slate-100 shadow-sm relative overflow-hidden">
                 <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-50/30 rounded-full blur-3xl -mr-32 -mt-32"></div>
                 <div className="relative z-10 space-y-6">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                      <div className="w-14 h-14 bg-indigo-600 rounded-3xl flex items-center justify-center text-white shadow-xl rotate-3">
-                        <ClipboardList size={28}/>
+                    <div className="flex items-center gap-6">
+                      <div className="w-16 h-16 bg-indigo-600 rounded-[28px] flex items-center justify-center text-white shadow-2xl rotate-3">
+                        <ClipboardList size={32}/>
                       </div>
                       <div>
                         {isEditMode ? (
@@ -2930,22 +3394,22 @@ const SOPView: React.FC<{
                             type="text" 
                             value={activeSop.title} 
                             onChange={(e) => handleUpdateSop({ ...activeSop, title: e.target.value })}
-                            className="text-2xl font-black text-slate-800 tracking-tight bg-slate-50 border-none rounded-xl px-4 py-1 focus:ring-2 focus:ring-indigo-500 outline-none w-full"
+                            className="text-3xl font-black text-slate-800 tracking-tight bg-slate-50 border-none rounded-2xl px-6 py-2 focus:ring-2 focus:ring-indigo-500 outline-none w-full"
                           />
                         ) : (
-                          <h2 className="text-2xl font-black text-slate-800 tracking-tight">{activeSop.title}</h2>
+                          <h2 className="text-3xl font-black text-slate-800 tracking-tight">{activeSop.title}</h2>
                         )}
-                        <p className="text-[10px] font-black text-indigo-500 uppercase tracking-widest mt-1">Standard Operating Procedure</p>
+                        <p className="text-[11px] font-black text-indigo-500 uppercase tracking-[0.3em] mt-1">Standard Operating Procedure</p>
                       </div>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex gap-3">
                        <button 
                         onClick={() => setIsEditMode(!isEditMode)}
-                        className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
-                          isEditMode ? 'bg-indigo-600 text-white shadow-lg' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                        className={`px-8 py-3.5 rounded-[20px] font-black text-[10px] uppercase tracking-widest transition-all ${
+                          isEditMode ? 'bg-indigo-600 text-white shadow-xl shadow-indigo-100' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
                         }`}
                       >
-                        {isEditMode ? <div className="flex items-center gap-2"><Check size={14}/> Save Changes</div> : <div className="flex items-center gap-2"><Edit size={14}/> Edit SOP</div>}
+                        {isEditMode ? <div className="flex items-center gap-2"><Check size={16}/> Save Changes</div> : <div className="flex items-center gap-2"><Edit size={16}/> Edit Mode</div>}
                       </button>
                       <button 
                         onClick={() => {
@@ -2954,148 +3418,164 @@ const SOPView: React.FC<{
                             setActiveSopId(null);
                           }
                         }}
-                        className="p-2 bg-rose-50 text-rose-500 hover:bg-rose-100 rounded-xl transition-all"
+                        className="p-3.5 bg-rose-50 text-rose-500 hover:bg-rose-100 rounded-[20px] transition-all border border-rose-100"
                       >
-                        <Trash2 size={18}/>
+                        <Trash2 size={24}/>
                       </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-4">
-                    <div className="p-6 bg-slate-50/50 rounded-3xl border border-slate-100">
-                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Definition</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-6">
+                    <div className="p-8 bg-slate-50/50 rounded-[32px] border border-slate-100">
+                      <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2"><Info size={14} /> Definition</h4>
                       {isEditMode ? (
                         <textarea 
                           value={activeSop.definition} 
                           onChange={(e) => handleUpdateSop({ ...activeSop, definition: e.target.value })}
-                          className="w-full bg-white border-none rounded-xl p-3 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-20"
+                          className="w-full bg-white border-none rounded-2xl p-4 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-24"
                         />
                       ) : (
                         <p className="text-xs font-bold text-slate-600 leading-relaxed">{activeSop.definition}</p>
                       )}
                     </div>
-                    <div className="p-6 bg-slate-50/50 rounded-3xl border border-slate-100">
-                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Subjects</h4>
+                    <div className="p-8 bg-slate-50/50 rounded-[32px] border border-slate-100">
+                      <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2"><Users size={14} /> Stakeholders</h4>
                       <div className="flex flex-wrap gap-2">
                          {isEditMode ? (
                            <input 
                              type="text" 
                              value={activeSop.subjects.join(', ')} 
                              onChange={(e) => handleUpdateSop({ ...activeSop, subjects: e.target.value.split(',').map(s => s.trim()) })}
-                             className="w-full bg-white border-none rounded-xl p-3 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                             className="w-full bg-white border-none rounded-2xl p-4 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
                              placeholder="Subject 1, Subject 2..."
                            />
                          ) : (
                            activeSop.subjects.map((sub: string, i: number) => (
-                             <span key={i} className="px-3 py-1.5 bg-indigo-50 text-indigo-600 text-[9px] font-black uppercase rounded-lg border border-indigo-100">{sub}</span>
+                             <span key={i} className="px-4 py-2 bg-white text-slate-600 text-[10px] font-black uppercase tracking-wider rounded-xl border border-slate-100 shadow-sm">{sub}</span>
                            ))
                          )}
                       </div>
                     </div>
-                    <div className="p-6 bg-slate-50/50 rounded-3xl border border-slate-100 flex flex-col justify-center">
-                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Global Policy</h4>
+                    <div className="p-8 bg-slate-50/50 rounded-[32px] border border-slate-100">
+                      <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2"><ShieldAlert size={14} /> Global Policy</h4>
                       {isEditMode ? (
                         <textarea 
                           value={activeSop.policy} 
                           onChange={(e) => handleUpdateSop({ ...activeSop, policy: e.target.value })}
-                          className="w-full bg-white border-none rounded-xl p-3 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-20"
+                          className="w-full bg-white border-none rounded-2xl p-4 text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-24"
                         />
                       ) : (
-                        <p className="text-[10px] font-bold text-slate-400 italic leading-snug">"{activeSop.policy}"</p>
+                        <p className="text-xs font-bold text-slate-600 leading-relaxed italic border-l-4 border-indigo-200 pl-4">"{activeSop.policy}"</p>
                       )}
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Workflow visualization */}
-              <div className="space-y-12 pl-12">
-                 <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em] pl-4">Workflow Roadmap</h3>
-                 <div className="space-y-0">
-                   {activeSop.steps.map((step: any, index: number) => (
-                     <div key={step.id} className="relative group">
-                        {/* vertical line */}
-                        {index !== activeSop.steps.length - 1 && (
-                          <div className="absolute left-[31px] top-12 bottom-0 w-1 bg-slate-100 rounded-full group-hover:bg-indigo-100 transition-all"></div>
-                        )}
-                        
-                        <div className="flex gap-8 items-start mb-12 relative z-10">
-                          {/* Dot / Number */}
-                          <div className="w-16 h-16 bg-white border-4 border-slate-50 rounded-full flex items-center justify-center text-slate-300 font-black text-xl shadow-sm shrink-0 group-hover:border-indigo-50 group-hover:text-indigo-600 transition-all">
-                            {index + 1}
-                          </div>
-                          
-                          {/* Content Card */}
-                          <div className="flex-1 bg-white p-8 rounded-[36px] border border-slate-100 shadow-sm group-hover:shadow-xl group-hover:border-indigo-100/50 transition-all flex flex-col md:flex-row gap-6 relative">
-                             <div className="flex-1 space-y-4">
-                               <div className="flex items-center gap-2">
-                                  <div className="px-3 py-1 bg-indigo-50 text-indigo-600 text-[8px] font-black uppercase rounded-full tracking-tighter">DACI: {step.daci}</div>
-                               </div>
-                               {isEditMode ? (
-                                 <div className="space-y-4">
-                                   <textarea 
-                                      value={step.process} 
-                                      onChange={(e) => handleFieldChange(step.id, 'process', e.target.value)}
-                                      className="w-full bg-slate-50 border-none rounded-2xl p-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none h-24"
-                                      placeholder="Process / Activity"
-                                   />
-                                   <div className="grid grid-cols-2 gap-4">
-                                      <input 
-                                        type="text" 
-                                        value={step.daci} 
-                                        onChange={(e) => handleFieldChange(step.id, 'daci', e.target.value)}
-                                        className="w-full bg-slate-50 border-none rounded-2xl p-4 text-[10px] font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
-                                        placeholder="DACI / Responsible"
-                                      />
-                                      <input 
-                                        type="text" 
-                                        value={step.notes} 
-                                        onChange={(e) => handleFieldChange(step.id, 'notes', e.target.value)}
-                                        className="w-full bg-slate-50 border-none rounded-2xl p-4 text-[10px] font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
-                                        placeholder="Notes / Tips"
-                                      />
-                                   </div>
-                                 </div>
-                               ) : (
-                                 <p className="text-sm font-bold text-slate-700 leading-relaxed">{step.process}</p>
-                               )}
-                               {step.notes && !isEditMode && (
-                                 <div className="flex gap-2 p-3 bg-amber-50/50 border border-amber-100 rounded-2xl">
-                                    <Info size={14} className="text-amber-500 shrink-0 mt-0.5"/>
-                                    <p className="text-[10px] font-bold text-amber-700/80 leading-snug">{step.notes}</p>
-                                 </div>
-                               )}
-                             </div>
-                             {isEditMode && (
-                               <button 
-                                 onClick={() => handleRemoveStep(step.id)}
-                                 className="absolute -top-3 -right-3 w-8 h-8 bg-rose-500 text-white rounded-full flex items-center justify-center shadow-lg hover:bg-rose-600 transition-all scale-0 group-hover:scale-100"
-                               >
-                                 <Trash2 size={16}/>
-                               </button>
-                             )}
-                          </div>
-                        </div>
-                     </div>
-                   ))}
+              {/* Steps Area */}
+              <div className="space-y-6">
+                <div className="flex justify-between items-center px-4">
+                  <h3 className="text-lg font-black text-slate-800 tracking-tight flex items-center gap-3">
+                    Process Workflow 
+                    <span className="px-3 py-1 bg-indigo-600 text-white text-[10px] font-black rounded-full shadow-lg shadow-indigo-100">{activeSop.steps.length} Steps</span>
+                  </h3>
+                  <button 
+                    onClick={handleAddStep}
+                    className="p-3 bg-white text-slate-400 hover:text-indigo-600 rounded-2xl transition-all border border-slate-100 shadow-sm flex items-center gap-2 text-[10px] font-black uppercase tracking-widest group"
+                  >
+                    <Plus size={16} className="group-hover:scale-110 transition-transform" /> Add Process Step
+                  </button>
+                </div>
 
-                   {isEditMode && (
-                      <button 
-                        onClick={handleAddStep}
-                        className="w-full py-8 border-4 border-dashed border-slate-100 rounded-[48px] text-slate-300 hover:text-indigo-500 hover:border-indigo-100 transition-all flex flex-col items-center justify-center gap-3 bg-white/50"
-                      >
-                        <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center group-hover:bg-indigo-50 transition-all">
-                          <Plus size={24}/>
+                <div className="grid grid-cols-1 gap-4">
+                  {activeSop.steps.map((step: any, idx: number) => (
+                    <motion.div 
+                      key={step.id} 
+                      initial={{ opacity: 0, x: -20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: idx * 0.05 }}
+                      className="bg-white p-8 rounded-[32px] border border-slate-100 shadow-sm flex flex-col md:flex-row gap-8 items-start md:items-center group hover:border-indigo-100 hover:shadow-xl hover:shadow-slate-100 transition-all"
+                    >
+                      <div className="w-14 h-14 bg-slate-50 flex items-center justify-center text-slate-300 font-black text-xl rounded-[20px] group-hover:bg-indigo-50 group-hover:text-indigo-400 transition-all shrink-0">
+                        {idx + 1}
+                      </div>
+
+                      <div className="flex-1 space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+                          <div className="md:col-span-8">
+                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5 px-1">Process Statement</p>
+                            {isEditMode ? (
+                              <input 
+                                type="text"
+                                value={step.process}
+                                onChange={(e) => handleFieldChange(step.id, 'process', e.target.value)}
+                                className="w-full bg-slate-50 border-none rounded-xl p-3 text-[11px] font-black text-slate-700 focus:ring-2 focus:ring-indigo-500 outline-none"
+                              />
+                            ) : (
+                              <p className="text-sm font-bold text-slate-700 leading-relaxed px-1">{step.process}</p>
+                            )}
+                          </div>
+                          <div className="md:col-span-4">
+                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5 px-1">Stakeholder (DACI)</p>
+                            {isEditMode ? (
+                              <input 
+                                type="text"
+                                value={step.daci}
+                                onChange={(e) => handleFieldChange(step.id, 'daci', e.target.value)}
+                                className="w-full bg-slate-50 border-none rounded-xl p-3 text-[11px] font-bold text-slate-700 focus:ring-2 focus:ring-indigo-500 outline-none"
+                              />
+                            ) : (
+                              <span className="inline-block px-4 py-2 bg-indigo-50 text-indigo-600 text-[10px] font-black uppercase tracking-wider rounded-xl border border-indigo-100">
+                                {step.daci}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <span className="text-xs font-black uppercase tracking-[0.2em]">Add Workflow Step</span>
-                      </button>
-                   )}
-                 </div>
+
+                        <div className="pt-4 border-t border-slate-50 flex items-center gap-3">
+                          <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+                            <Tag size={10} /> Operational Notes
+                          </p>
+                          {isEditMode ? (
+                            <input 
+                              type="text"
+                              value={step.notes}
+                              onChange={(e) => handleFieldChange(step.id, 'notes', e.target.value)}
+                              className="flex-1 bg-slate-50 border-none rounded-xl px-4 py-2 text-[10px] font-medium text-slate-500 focus:ring-2 focus:ring-indigo-500 outline-none"
+                              placeholder="Add contextual notes..."
+                            />
+                          ) : (
+                            <p className="text-[10px] font-medium text-slate-400">{step.notes || 'No specific notes for this step'}</p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex md:flex-col gap-2 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                         <button 
+                          onClick={() => handleRemoveStep(step.id)}
+                          className="p-3 text-slate-300 hover:text-rose-500 hover:bg-rose-50 rounded-2xl transition-all"
+                        >
+                          <Trash2 size={20} />
+                        </button>
+                      </div>
+                    </motion.div>
+                  ))}
+                </div>
               </div>
-            </>
+            </motion.div>
           )}
         </div>
-      </div>
+      )}
+
+      {selectedCat === 'Performance Audit' && (
+        <div className="bg-white rounded-[40px] border border-slate-100 p-20 flex flex-col items-center justify-center text-center shadow-sm">
+            <div className="w-24 h-24 bg-slate-50 rounded-[36px] flex items-center justify-center text-slate-200 mb-8 rotate-3 shadow-inner">
+                <BarChart3 size={48} />
+            </div>
+            <h3 className="text-2xl font-black text-slate-800 tracking-tight">Performance Excellence</h3>
+            <p className="text-slate-400 text-sm font-bold mt-2 max-w-sm">Operational efficiency tracking, audit logs, and compliance scorecards are coming in the next release.</p>
+        </div>
+      )}
     </div>
   );
 };
