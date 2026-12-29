@@ -1,55 +1,46 @@
+import { isCloud, supabase } from '../lib/supabase';
 
-import { GoogleGenAI, Type } from "@google/genai";
+/** Tipe skema JSON Gemini (sama dengan enum Type di @google/genai). */
+export const Type = {
+  STRING: 'STRING', NUMBER: 'NUMBER', INTEGER: 'INTEGER', BOOLEAN: 'BOOLEAN', ARRAY: 'ARRAY', OBJECT: 'OBJECT',
+} as const;
 
-// Initialize the Gemini AI client
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
-/**
- * Calls the Gemini API to generate content based on a prompt and system instruction.
- */
-export const callGeminiAPI = async (
-  prompt: string, 
-  systemInstruction: string = "You are a Hotel Revenue Management Expert AI."
-): Promise<string> => {
-  try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
-      contents: prompt,
-      config: {
-        systemInstruction: systemInstruction,
-      }
+const generate = async (prompt: string, systemInstruction: string, responseSchema?: any): Promise<string> => {
+  if (isCloud) {
+    const { data, error } = await supabase!.functions.invoke('gemini', {
+      body: { prompt, systemInstruction, responseSchema },
     });
-    
-    return response.text || "Maaf, saya tidak dapat memproses permintaan saat ini.";
-  } catch (error) {
-    console.error("Gemini API Error:", error);
-    return "Terjadi kesalahan koneksi AI. Silakan coba lagi.";
+    if (error) {
+      const detail = await (error as any).context?.json?.().catch(() => null);
+      throw new Error(detail?.error ?? error.message);
+    }
+    if (!data?.text) throw new Error('AI tidak memberikan jawaban');
+    return data.text;
   }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('AI belum aktif: hubungkan Supabase, atau isi GEMINI_API_KEY di .env.local saat development');
+  const { GoogleGenAI } = await import('@google/genai');
+  const response = await new GoogleGenAI({ apiKey }).models.generateContent({
+    model: 'gemini-3-flash-preview',
+    contents: prompt,
+    config: {
+      systemInstruction,
+      ...(responseSchema ? { responseMimeType: 'application/json', responseSchema } : {}),
+    },
+  });
+  if (!response.text) throw new Error('AI tidak memberikan jawaban');
+  return response.text;
 };
 
-/**
- * Calls the Gemini API and expects a JSON response.
- */
+/** Melempar error kalau gagal, supaya pesan error tidak ikut tersimpan sebagai hasil analisa. */
+export const callGeminiAPI = (
+  prompt: string,
+  systemInstruction: string = 'You are a Hotel Revenue Management Expert AI.',
+): Promise<string> => generate(prompt, systemInstruction);
+
 export const callGeminiJSON = async (
   prompt: string,
   responseSchema: any,
-  systemInstruction: string = "You are a Hotel Revenue Management Expert AI. Return only valid JSON."
-): Promise<any> => {
-  try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
-      contents: prompt,
-      config: {
-        systemInstruction: systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: responseSchema,
-      }
-    });
-    
-    const text = response.text || "{}";
-    return JSON.parse(text);
-  } catch (error) {
-    console.error("Gemini JSON API Error:", error);
-    throw error;
-  }
-};
+  systemInstruction: string = 'You are a Hotel Revenue Management Expert AI. Return only valid JSON.',
+): Promise<any> => JSON.parse(await generate(prompt, systemInstruction, responseSchema));
