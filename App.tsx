@@ -87,8 +87,13 @@ import {
   Cell
 } from 'recharts';
 
-import { callGeminiAPI, callGeminiJSON } from './services/geminiService';
-import { Type } from "@google/genai";
+import { callGeminiAPI, callGeminiJSON, Type } from './services/geminiService';
+import { isAdminRole, isCloud } from './lib/supabase';
+import { canManageProperties, newPropertyId, resetStickyState, useActivePropertyId, useProfile, useProperties, useStickyState } from './lib/store';
+import { parseForecastCsv, sampleForecast } from './lib/forecast';
+import { AccountBar } from './components/AccountBar';
+import { DataTools } from './components/DataTools';
+import { UsersView } from './components/UsersView';
 import ReactMarkdown from 'react-markdown';
 import { 
   ForecastDay, 
@@ -110,46 +115,7 @@ import {
   PropertyRuleNote
 } from './types';
 
-// --- DATA PERSISTENCE HELPER ---
-function useStickyState<T>(defaultValue: T, key: string): [T, React.Dispatch<React.SetStateAction<T>>] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const stickyValue = window.localStorage.getItem(key);
-      return stickyValue !== null ? JSON.parse(stickyValue) : defaultValue;
-    } catch (err) {
-      return defaultValue;
-    }
-  });
-
-  useEffect(() => {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  }, [key, value]);
-
-  return [value, setValue];
-}
-
 // --- INITIAL MOCK DATA ---
-const initialForecastData = (): ForecastDay[] => {
-  const data: ForecastDay[] = [];
-  const days = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
-  for (let i = 0; i < 30; i++) {
-    const day = days[i % 7];
-    const isWeekend = day === 'Sab' || day === 'Min';
-    const baseOcc = isWeekend ? 85 : 55;
-    const occ = Math.min(100, Math.floor(baseOcc + Math.random() * 25));
-    data.push({
-      date: `H-${i+1}`,
-      day: day,
-      occupancy: occ,
-      adr: isWeekend ? 1500000 : 1100000 + (Math.random() * 150000),
-      competitorPrice: isWeekend ? 1600000 : 1200000,
-      ourPrice: isWeekend ? 1500000 : 1250000,
-      pickup: Math.floor(Math.random() * 10)
-    });
-  }
-  return data;
-};
-
 const initialCompetitorData: Competitor[] = [
   { id: 1, name: 'Grand Competitor A', price: 1150000, rating: 4.2, parity: 'Lower', url: 'https://booking.com/hotel-a' },
   { id: 2, name: 'City Hotel B', price: 1400000, rating: 4.7, parity: 'Higher', url: 'https://booking.com/hotel-b' },
@@ -163,7 +129,7 @@ const initialEventsData: EventData[] = [
   { id: 3, name: 'City Marathon', date: '2026-10-29', category: 'Olahraga', impact: 'High', attendees: 10000, description: "Lari maraton internasional tahunan." },
 ];
 
-const initialMyProperties: MyProperty[] = [
+export const initialMyProperties: MyProperty[] = [
   { 
     id: 'prop-1', 
     name: 'Grand Luxury Bali', 
@@ -243,6 +209,9 @@ const recentReviews = [
   { id: 3, guest: 'John Doe', source: 'Traveloka', date: 'Kemarin', rating: 3, text: 'AC di kamar 302 kurang dingin, tapi setelah lapor langsung diperbaiki. Secara keseluruhan oke untuk menginap bisnis.' },
 ];
 
+// Data contoh hanya untuk mode lokal; di mode cloud semua mulai kosong.
+const demo = <T,>(items: T[]): T[] => (isCloud ? [] : items);
+
 // --- SHARED UI COMPONENTS ---
 
 const Card: React.FC<{ title: string; children: React.ReactNode; className?: string; action?: React.ReactNode }> = ({ title, children, className = "", action }) => (
@@ -290,7 +259,7 @@ const Badge: React.FC<{ type: string; text: string }> = ({ type, text }) => {
 
 const CampaignView: React.FC = () => {
     // Persistent States
-    const [campaignProps, setCampaignProps] = useStickyState<CampaignProperty[]>(initialCampaignProperties, 'revmax_camp_props');
+    const [campaignProps, setCampaignProps] = useStickyState<CampaignProperty[]>(demo(initialCampaignProperties), 'revmax_camp_props');
     const [campaigns, setCampaigns] = useStickyState<Campaign[]>([], 'revmax_all_campaigns');
     const [results, setResults] = useStickyState<AnalysisResult[] | null>(null, 'revmax_camp_results');
     const [activeCampaign, setActiveCampaign] = useStickyState<Campaign | null>(null, 'revmax_active_camp');
@@ -387,7 +356,7 @@ Terima kasih.`;
                 }));
                 setCampaignProps(updatedProps);
                 setPmsStatus('done');
-                alert("PMS Analysis: Database occupancy refreshed for all properties.");
+                alert("SIMULASI: isi file belum dibaca. Angka occupancy di sini acak, jangan dipakai untuk keputusan.");
             }, 2000);
         }
     };
@@ -416,7 +385,7 @@ Terima kasih.`;
                 generateProposalWording(extractedCamp); // Integrated: Auto-generate wording
                 
                 setOcrStatus('done');
-                alert("AI Scanner: Campaign extracted successfully! Proposal wording has been prepared.");
+                alert("SIMULASI: screenshot belum dibaca AI. Campaign contoh ditambahkan, silakan edit manual.");
             }, 2500);
         }
     };
@@ -454,7 +423,7 @@ Terima kasih.`;
                         },
                         roi: (actualRevenue / 125000000) * 100,
                         verdict: actualRN > 100 ? 'SUCCESS' : 'WARNING',
-                        aiSummary: aiSummaryOutput
+                        aiSummary: `SIMULASI, angka acak. ${aiSummaryOutput}`
                     };
 
                     setProductionReports(prev => [newReport, ...prev]);
@@ -470,12 +439,12 @@ Terima kasih.`;
                         },
                         roi: (actualRevenue / 125000000) * 100,
                         verdict: actualRN > 100 ? 'SUCCESS' : 'WARNING',
-                        aiSummary: "Kampanye berhasil dianalisa. Performa menunjukkan hasil positif pada volume pemesanan."
+                        aiSummary: "SIMULASI: angka acak, isi file belum dibaca."
                     };
                     setProductionReports(prev => [newReport, ...prev]);
                     setProdStatus('done');
                 }
-                alert("Production Report Analysed: Campaign performance recorded with AI Advice.");
+                alert("SIMULASI: isi file belum dibaca. Angka produksi di laporan ini acak.");
             }, 3000);
         }
     };
@@ -1087,7 +1056,13 @@ Terima kasih.`;
                                                 
                                                 Tugas: Berikan analisa singkat apakah campaign ini "Worth to Join Again" di masa depan.`;
                                                 
-                                                const aiSummaryOutput = await callGeminiAPI(prompt, "You are a Senior Revenue Analyst.");
+                                                let aiSummaryOutput = "Analisa AI belum tersedia.";
+                                                let aiFailed = false;
+                                                try {
+                                                    aiSummaryOutput = await callGeminiAPI(prompt, "You are a Senior Revenue Analyst.");
+                                                } catch {
+                                                    aiFailed = true;
+                                                }
 
                                                 const newReport: ProductionReport = {
                                                     campaignName: activeCampaign.name,
@@ -1103,10 +1078,10 @@ Terima kasih.`;
                                                 };
                                                 setProductionReports(prev => [newReport, ...prev]);
                                                 setProdStatus('done');
-                                                alert("Manual Report Saved!");
+                                                alert(aiFailed ? "Laporan tersimpan, tapi analisa AI gagal dibuat." : "Laporan tersimpan.");
                                             } catch (err) {
                                                 setProdStatus('done');
-                                                alert("AI Error, saved without AI Summary");
+                                                alert("Laporan gagal disimpan.");
                                             }
                                         }}
                                         className="w-full py-4 bg-slate-900 text-white rounded-[24px] font-black text-[10px] uppercase tracking-widest hover:bg-slate-800 transition-all flex items-center justify-center gap-2 shadow-xl"
@@ -1372,36 +1347,35 @@ const App: React.FC = () => {
   const [activeTab, setActiveTab] = useStickyState('dashboard', 'revmax_active_tab');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   
-  const [myProperties, setMyProperties] = useStickyState<MyProperty[]>(initialMyProperties, 'revmax_my_properties');
-  const [activePropertyId, setActivePropertyId] = useStickyState<string>(initialMyProperties[0].id, 'revmax_active_prop_id');
-  
+  const profile = useProfile();
+  const [myProperties, setMyProperties] = useProperties();
+  const [activePropertyId, setActivePropertyId] = useActivePropertyId();
+
   const activeProperty = myProperties.find(p => p.id === activePropertyId) || myProperties[0];
-  const [competitors, setCompetitors] = useState<Competitor[]>(activeProperty.competitors);
+  const competitors = activeProperty.competitors;
+  const setCompetitors: React.Dispatch<React.SetStateAction<Competitor[]>> = (next) => {
+    setMyProperties(prev => prev.map(p => p.id === activePropertyId
+      ? { ...p, competitors: typeof next === 'function' ? next(p.competitors) : next }
+      : p));
+  };
 
-  // Sync competitors when property changes
-  useEffect(() => {
-    // Only update if the property ID actually changed to avoid infinite loops
-    setCompetitors(activeProperty.competitors);
-  }, [activePropertyId]);
-
-  // Update myProperties when competitors change
-  useEffect(() => {
-    // Check if competitors actually changed to avoid unnecessary updates
-    const currentProp = myProperties.find(p => p.id === activePropertyId);
-    if (currentProp && JSON.stringify(currentProp.competitors) !== JSON.stringify(competitors)) {
-      setMyProperties(prev => prev.map(p => p.id === activePropertyId ? { ...p, competitors } : p));
-    }
-  }, [competitors, activePropertyId, myProperties]);
-
-  // Dynamic forecast data based on active property price
-  const forecastData = initialForecastData().map(d => ({
+  // Forecast asli dari CSV yang diimpor; sebelum ada, pakai data contoh yang diberi label.
+  const [importedForecast, setImportedForecast] = useStickyState<ForecastDay[]>([], 'revmax_forecast_v1');
+  const isSampleForecast = importedForecast.length === 0;
+  const avgCompetitorPrice = competitors.length > 0
+    ? Math.round(competitors.reduce((acc, c) => acc + c.price, 0) / competitors.length)
+    : 0;
+  const forecastData = (isSampleForecast ? sampleForecast() : importedForecast).map(d => ({
     ...d,
     ourPrice: activeProperty.price,
-    competitorPrice: competitors.length > 0 
-      ? Math.round(competitors.reduce((acc, c) => acc + c.price, 0) / competitors.length)
-      : d.competitorPrice
+    competitorPrice: avgCompetitorPrice
   }));
-  const [eventsData, setEventsData] = useStickyState<EventData[]>(initialEventsData, 'revmax_events_v2');
+  const kpi = {
+    occ: forecastData.reduce((acc, d) => acc + d.occupancy, 0) / forecastData.length,
+    adr: forecastData.reduce((acc, d) => acc + d.adr, 0) / forecastData.length,
+  };
+  const kpiText = `${isSampleForecast ? 'DATA CONTOH (belum ada forecast asli, sebutkan ini di jawaban): ' : ''}Occupancy ${kpi.occ.toFixed(1)}%, ADR Rp ${Math.round(kpi.adr).toLocaleString('id-ID')}, RevPAR Rp ${Math.round(kpi.adr * kpi.occ / 100).toLocaleString('id-ID')}, harga kita Rp ${activeProperty.price.toLocaleString('id-ID')}, rata-rata kompetitor Rp ${avgCompetitorPrice.toLocaleString('id-ID')}`;
+  const [eventsData, setEventsData] = useStickyState<EventData[]>(demo(initialEventsData), 'revmax_events_v2');
   const [selectedArea, setSelectedArea] = useStickyState<string>('Bali', 'revmax_selected_area');
   const [isEventsLoading, setIsEventsLoading] = useState(false);
 
@@ -1467,10 +1441,10 @@ const App: React.FC = () => {
   const [isInsightLoading, setIsInsightLoading] = useState(false);
 
   // Pricing AI States
-  const [aiRecommendations, setAiRecommendations] = useStickyState<any[]>(pricingRecommendations, 'revmax_ai_recs_v3');
+  const [aiRecommendations, setAiRecommendations] = useStickyState<any[]>(demo(pricingRecommendations), 'revmax_ai_recs_v3');
   const [isRecsLoading, setIsRecsLoading] = useState(false);
   const [barRate, setBarRate] = useStickyState<number>(activeProperty.price, 'revmax_bar_rate');
-  const [activePromotions, setActivePromotions] = useStickyState<any[]>([
+  const [activePromotions, setActivePromotions] = useStickyState<any[]>(isCloud ? [] : [
     { id: 1, name: 'Early Bird', discount: 15, type: 'Percentage', status: 'Active' },
     { id: 2, name: 'Last Minute', discount: 10, type: 'Percentage', status: 'Active' }
   ], 'revmax_active_promotions');
@@ -1478,12 +1452,12 @@ const App: React.FC = () => {
   const [isParityLoading, setIsParityLoading] = useState(false);
 
   // Reviews AI States
-  const [reviews, setReviews] = useStickyState<any[]>(recentReviews, 'revmax_reviews_data');
+  const [reviews, setReviews] = useStickyState<any[]>(demo(recentReviews), 'revmax_reviews_data');
   const [isReviewsSyncing, setIsReviewsSyncing] = useState(false);
   const [reviewResponses, setReviewResponses] = useStickyState<Record<number, string>>({}, 'revmax_review_responses');
   const [isReviewLoading, setIsReviewLoading] = useState<Record<number, boolean>>({});
-  const [reputationScore, setReputationScore] = useStickyState<number>(4.8, 'revmax_reputation_score');
-  const [guestMood, setGuestMood] = useStickyState<number>(92, 'revmax_guest_mood');
+  const [reputationScore, setReputationScore] = useStickyState<number>(isCloud ? 0 : 4.8, 'revmax_reputation_score');
+  const [guestMood, setGuestMood] = useStickyState<number>(isCloud ? 0 : 92, 'revmax_guest_mood');
 
   // OTA Analysis States
   const [otaAnalyses, setOtaAnalyses] = useStickyState<OTAAnalysis[]>([], 'revmax_ota_analyses');
@@ -1606,10 +1580,9 @@ const App: React.FC = () => {
 
     try {
       const context = `
-        Current KPIs: Occupancy 78%, ADR Rp 1.2M, RevPAR Rp 936k.
-        Forecast: Next 7 days average 82% occupancy.
-        Competitors: Average price Rp 1.3M.
-        Events: International Tech Conf (25 Okt), Music Festival (27 Okt).
+        Hotel: ${activeProperty.name}, ${activeProperty.totalRooms} kamar.
+        KPI: ${kpiText}.
+        Events: ${JSON.stringify(eventsData.slice(0, 5).map(e => ({ name: e.name, date: e.date })))}.
       `;
       const response = await callGeminiAPI(chatInput, `You are NICO REV AI Assistant, a professional hotel revenue management expert. Use this context: ${context}. Keep answers concise and strategic.`);
       setAiChatMessages(prev => [...prev, { role: 'ai', text: response }]);
@@ -1623,11 +1596,11 @@ const App: React.FC = () => {
   const generateDashboardInsight = async () => {
     setIsInsightLoading(true);
     try {
-      const prompt = `Analisis data KPI untuk hotel "${activeProperty.name}": Occupancy 78% (+4.2%), ADR Rp 1.2M (-2.1%), RevPAR Rp 936k (+1.5%), Market Share 24.5% (Rank #2). Berikan 3 poin insight strategis singkat dan tajam dalam bahasa Indonesia.`;
+      const prompt = `Analisis data KPI untuk hotel "${activeProperty.name}": ${kpiText}. Berikan 3 poin insight strategis singkat dan tajam dalam bahasa Indonesia.`;
       const insight = await callGeminiAPI(prompt, "You are a Senior Revenue Manager AI specializing in luxury resorts.");
       setDashboardInsight(insight);
     } catch (error) {
-      setDashboardInsight("Gagal memuat insight AI. Pastikan koneksi internet stabil.");
+      alert(`Gagal memuat insight AI. Pastikan koneksi internet stabil. (${(error as Error).message})`);
     } finally {
       setIsInsightLoading(false);
     }
@@ -1701,7 +1674,7 @@ const App: React.FC = () => {
       const response = await callGeminiAPI(prompt, "You are a Senior Revenue Management & Distribution Expert.");
       setParityAnalysis(response);
     } catch (error) {
-      setParityAnalysis("Gagal melakukan analisa paritas. Silakan coba lagi.");
+      alert(`Gagal melakukan analisa paritas. Silakan coba lagi. (${(error as Error).message})`);
     } finally {
       setIsParityLoading(false);
     }
@@ -1778,11 +1751,11 @@ const App: React.FC = () => {
   const generateMarketIntel = async () => {
     setIsIntelLoading(true);
     try {
-      const prompt = `Berikan update intelijen pasar singkat untuk industri perhotelan di sekitar hotel "${activeProperty.name}" di Bali hari ini. Sebutkan tren booking, event lokal yang berpengaruh, dan saran strategi harga umum.`;
+      const prompt = `Berikan update intelijen pasar singkat untuk industri perhotelan di sekitar hotel "${activeProperty.name}" di ${selectedArea} hari ini. Sebutkan tren booking, event lokal yang berpengaruh, dan saran strategi harga umum.`;
       const intel = await callGeminiAPI(prompt, "You are a Market Intelligence Analyst AI.");
       setMarketIntel(intel);
     } catch (error) {
-      setMarketIntel("Gagal memuat intelijen pasar.");
+      alert(`Gagal memuat intelijen pasar. (${(error as Error).message})`);
     } finally {
       setIsIntelLoading(false);
     }
@@ -1793,24 +1766,6 @@ const App: React.FC = () => {
   const [isPriceSyncing, setIsPriceSyncing] = useState(false);
   const [showCompModal, setShowCompModal] = useState(false);
   const [editingComp, setEditingComp] = useState<Partial<Competitor> | null>(null);
-
-  // Auto-update rates based on current date
-  useEffect(() => {
-    const today = new Date().toDateString();
-    const lastUpdate = localStorage.getItem('revmax_last_rate_update');
-    
-    if (lastUpdate !== today) {
-      // Simulate market rate fluctuation based on date
-      const updatedComps = competitors.map(c => {
-        const daySeed = new Date().getDate();
-        const fluctuation = (daySeed % 10) - 5; // -5% to +4%
-        const newPrice = Math.round(c.price * (1 + fluctuation / 100) / 1000) * 1000;
-        return { ...c, price: newPrice };
-      });
-      setCompetitors(updatedComps);
-      localStorage.setItem('revmax_last_rate_update', today);
-    }
-  }, []);
 
   const syncCompetitorPrices = async () => {
     setIsPriceSyncing(true);
@@ -1930,7 +1885,7 @@ const App: React.FC = () => {
       const analysis = await callGeminiAPI(prompt, "You are a Competitive Intelligence Expert AI.");
       setCompAnalysis(analysis);
     } catch (error) {
-      setCompAnalysis("Gagal memuat analisis kompetitor.");
+      alert(`Gagal memuat analisis kompetitor. (${(error as Error).message})`);
     } finally {
       setIsCompLoading(false);
     }
@@ -1940,7 +1895,7 @@ const App: React.FC = () => {
 
     const renderContent = () => {
     switch (activeTab) {
-      case 'dashboard': return <DashboardView forecastData={forecastData} insight={dashboardInsight} onGenerateInsight={generateDashboardInsight} isLoading={isInsightLoading} marketIntel={marketIntel} onGenerateIntel={generateMarketIntel} isIntelLoading={isIntelLoading} />;
+      case 'dashboard': return <DashboardView forecastData={forecastData} isSample={isSampleForecast} onNavigate={setActiveTab} competitors={competitors} myPrice={activeProperty.price} insight={dashboardInsight} onGenerateInsight={generateDashboardInsight} isLoading={isInsightLoading} marketIntel={marketIntel} onGenerateIntel={generateMarketIntel} isIntelLoading={isIntelLoading} />;
       case 'competitors': return (
         <>
           <CompetitorView 
@@ -2031,7 +1986,7 @@ const App: React.FC = () => {
         </>
       );
       case 'events': return <EventsView eventsData={eventsData} selectedArea={selectedArea} onAreaChange={setSelectedArea} onFetch={fetchEventsFromAI} isLoading={isEventsLoading} />;
-      case 'forecast': return <ForecastView forecastData={forecastData} competitors={competitors} eventsData={eventsData} activeProperty={activeProperty} />;
+      case 'forecast': return <ForecastView forecastData={forecastData} competitors={competitors} eventsData={eventsData} activeProperty={activeProperty} isSample={isSampleForecast} onImport={setImportedForecast} />;
       case 'pricing': return (
         <PricingView 
           recommendations={aiRecommendations} 
@@ -2103,7 +2058,8 @@ const App: React.FC = () => {
       );
       case 'sop': return <SOPView data={sopData} setData={setSopData} activeSopId={activeSopId} setActiveSopId={setActiveSopId} />;
       case 'admin': return <AdminView competitors={competitors} setCompetitors={setCompetitors} myProperties={myProperties} setMyProperties={setMyProperties} activePropertyId={activePropertyId} setActivePropertyId={setActivePropertyId} />;
-      default: return <DashboardView forecastData={forecastData} insight={dashboardInsight} onGenerateInsight={generateDashboardInsight} isLoading={isInsightLoading} />;
+      case 'users': return <UsersView />;
+      default: return <DashboardView forecastData={forecastData} isSample={isSampleForecast} onNavigate={setActiveTab} competitors={competitors} myPrice={activeProperty.price} insight={dashboardInsight} onGenerateInsight={generateDashboardInsight} isLoading={isInsightLoading} />;
     }
   };
 
@@ -2121,6 +2077,7 @@ const App: React.FC = () => {
     { id: 'ota-checker', label: 'OTA Checker', icon: ListChecks },
     { id: 'sop', label: 'E-commerce SOP', icon: ClipboardList },
     { id: 'admin', label: 'Settings', icon: Settings },
+    ...(isAdminRole(profile?.role) ? [{ id: 'users', label: 'User & Akses', icon: Users }] : []),
   ];
 
   return (
@@ -2144,6 +2101,7 @@ const App: React.FC = () => {
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-8 z-10 shadow-sm">
            <h1 className="text-xl font-black text-slate-800 capitalize tracking-tight">{navItems.find(i => i.id === activeTab)?.label}</h1>
            <div className="flex items-center gap-4">
+             <AccountBar orgData={activeTab === 'sop'} />
              <div className="relative group">
                <div className="px-4 py-1.5 bg-slate-50 border border-slate-100 rounded-full text-[11px] font-black text-slate-500 flex items-center gap-2 shadow-sm cursor-pointer hover:bg-slate-100 transition-all">
                  <Building size={14} className="text-indigo-500"/> {activeProperty.name} <ChevronDown size={14} />
@@ -3672,16 +3630,20 @@ const SOPView: React.FC<{
     </div>
   );
 };
-const DashboardView: React.FC<{ forecastData: ForecastDay[], insight?: string, onGenerateInsight?: () => void, isLoading?: boolean, marketIntel?: string, onGenerateIntel?: () => void, isIntelLoading?: boolean }> = ({ forecastData, insight, onGenerateInsight, isLoading, marketIntel, onGenerateIntel, isIntelLoading }) => {
+const DashboardView: React.FC<{ forecastData: ForecastDay[], isSample: boolean, onNavigate: (tab: string) => void, competitors: Competitor[], myPrice: number, insight?: string, onGenerateInsight?: () => void, isLoading?: boolean, marketIntel?: string, onGenerateIntel?: () => void, isIntelLoading?: boolean }> = ({ forecastData, isSample, onNavigate, competitors, myPrice, insight, onGenerateInsight, isLoading, marketIntel, onGenerateIntel, isIntelLoading }) => {
   const avgOcc = forecastData.reduce((acc, curr) => acc + curr.occupancy, 0) / forecastData.length;
   const avgAdr = forecastData.reduce((acc, curr) => acc + curr.adr, 0) / forecastData.length;
+  const source = isSample ? 'Data contoh' : `${forecastData.length} hari dari forecast`;
+  const avgComp = competitors.reduce((acc, c) => acc + c.price, 0) / (competitors.length || 1);
+  const rateIndex = avgComp > 0 ? (myPrice / avgComp) * 100 : null;
   return (
     <div className="space-y-6 animate-fade-in">
+      {isSample && <p className="bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl px-5 py-4 text-sm font-bold">Occupancy, ADR, dan RevPAR di bawah masih data contoh. Impor forecast PMS Anda di menu Forecast untuk melihat angka asli.</p>}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <KPICard title="Average Occupancy" value={`${avgOcc.toFixed(1)}%`} subtext="+4.2% vs Last Month" trend="up" icon={Activity} colorClass="bg-indigo-500" />
-        <KPICard title="Average ADR" value={`Rp ${(avgAdr || 0).toLocaleString(undefined, {maximumFractionDigits: 0})}`} subtext="-2.1% vs Last Month" trend="down" icon={DollarSign} colorClass="bg-emerald-500" />
-        <KPICard title="RevPAR" value={`Rp ${((avgAdr || 0) * ((avgOcc || 0)/100)).toLocaleString(undefined, {maximumFractionDigits: 0})}`} subtext="+1.5% vs Last Month" trend="up" icon={TrendingUp} colorClass="bg-purple-500" />
-        <KPICard title="Market Share" value="24.5%" subtext="Rank #2 in Set" trend="up" icon={Target} colorClass="bg-rose-500" />
+        <KPICard title="Average Occupancy" value={`${avgOcc.toFixed(1)}%`} subtext={source} trend="up" icon={Activity} colorClass="bg-indigo-500" />
+        <KPICard title="Average ADR" value={`Rp ${(avgAdr || 0).toLocaleString(undefined, {maximumFractionDigits: 0})}`} subtext={source} trend="up" icon={DollarSign} colorClass="bg-emerald-500" />
+        <KPICard title="RevPAR" value={`Rp ${((avgAdr || 0) * ((avgOcc || 0)/100)).toLocaleString(undefined, {maximumFractionDigits: 0})}`} subtext={source} trend="up" icon={TrendingUp} colorClass="bg-purple-500" />
+        <KPICard title="Rate Index" value={rateIndex === null ? '-' : rateIndex.toFixed(0)} subtext={rateIndex === null ? 'Belum ada kompetitor' : '100 = setara kompetitor'} trend={rateIndex !== null && rateIndex < 100 ? 'down' : 'up'} icon={Target} colorClass="bg-rose-500" />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 space-y-6">
@@ -3718,7 +3680,7 @@ const DashboardView: React.FC<{ forecastData: ForecastDay[], insight?: string, o
               </div>
             )}
           </Card>
-          <Card title="Quick Actions"><div className="space-y-3 mt-2"><button className="w-full p-4 bg-indigo-50 text-indigo-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-indigo-100 transition-all"><span>Run Smart Audit</span><Sparkles size={16}/></button><button className="w-full p-4 bg-slate-50 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-slate-100 transition-all"><span>Update ADR Floor</span><TrendingUp size={16}/></button><button className="w-full p-4 bg-slate-50 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-slate-100 transition-all"><span>Generate PDF Report</span><FileText size={16}/></button></div></Card>
+          <Card title="Quick Actions"><div className="space-y-3 mt-2"><button onClick={() => onNavigate('ota-analysis')} className="w-full p-4 bg-indigo-50 text-indigo-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-indigo-100 transition-all"><span>Run Smart Audit</span><Sparkles size={16}/></button><button onClick={() => onNavigate('admin')} className="w-full p-4 bg-slate-50 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-slate-100 transition-all"><span>Update ADR Floor</span><TrendingUp size={16}/></button><button onClick={() => onNavigate('reports')} className="w-full p-4 bg-slate-50 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest text-left flex items-center justify-between hover:bg-slate-100 transition-all"><span>Generate PDF Report</span><FileText size={16}/></button></div></Card>
         </div>
       </div>
     </div>
@@ -4133,8 +4095,10 @@ const ForecastView: React.FC<{
   forecastData: ForecastDay[], 
   competitors: Competitor[], 
   eventsData: EventData[],
-  activeProperty: MyProperty
-}> = ({ forecastData, competitors, eventsData, activeProperty }) => {
+  activeProperty: MyProperty,
+  isSample: boolean,
+  onImport: (days: ForecastDay[]) => void
+}> = ({ forecastData, competitors, eventsData, activeProperty, isSample, onImport }) => {
   const [strategy, setStrategy] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [showImport, setShowImport] = useState(false);
@@ -4160,11 +4124,21 @@ const ForecastView: React.FC<{
     document.body.removeChild(a);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      alert(`File "${file.name}" berhasil diunggah. Sistem sedang memproses data forecast 30 hari ke depan...`);
+  const importFile = async (file?: File) => {
+    if (!file) return;
+    try {
+      const days = parseForecastCsv(await file.text());
+      onImport(days);
+      setShowImport(false);
+      alert(`${days.length} hari forecast dari "${file.name}" berhasil diimpor.`);
+    } catch (error) {
+      alert(`Impor gagal. ${(error as Error).message}`);
     }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    void importFile(e.target.files?.[0]);
+    e.target.value = '';
   };
 
   const generateNextStrategy = async () => {
@@ -4203,6 +4177,7 @@ const ForecastView: React.FC<{
           <h2 className="text-2xl font-black text-slate-800">Revenue Forecast & Strategy</h2>
           <div className="flex items-center gap-3 mt-1">
             <p className="text-slate-400 text-xs font-bold uppercase tracking-widest">Predictive analytics & strategic planning</p>
+            {isSample && <span className="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-black uppercase">Data contoh</span>}
             <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-black uppercase tracking-tighter border border-slate-200">Inventory: {activeProperty.totalRooms} Rooms</span>
           </div>
         </div>
@@ -4211,7 +4186,7 @@ const ForecastView: React.FC<{
             onClick={() => setShowImport(!showImport)}
             className="px-6 py-3 bg-slate-100 text-slate-600 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center gap-2 hover:bg-slate-200 transition-all"
           >
-            <Download size={16}/> {showImport ? 'Close Import' : 'Import Excel'}
+            <Download size={16}/> {showImport ? 'Close Import' : 'Import CSV'}
           </button>
           <button 
             onClick={generateNextStrategy}
@@ -4231,7 +4206,7 @@ const ForecastView: React.FC<{
               <FileSpreadsheet size={20}/>
             </div>
             <div>
-              <h4 className="font-black text-indigo-900 uppercase text-xs tracking-widest">Excel Data Import Template</h4>
+              <h4 className="font-black text-indigo-900 uppercase text-xs tracking-widest">Template Impor Data (CSV)</h4>
               <p className="text-[10px] text-indigo-600 font-bold">Download template and upload your PMS data</p>
             </div>
           </div>
@@ -4256,8 +4231,7 @@ const ForecastView: React.FC<{
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                const file = e.dataTransfer.files?.[0];
-                if (file) alert(`File "${file.name}" berhasil diunggah.`);
+                void importFile(e.dataTransfer.files?.[0]);
               }}
               className="border-2 border-dashed border-indigo-200 rounded-[32px] flex flex-col items-center justify-center p-8 bg-white/50 hover:bg-white transition-all cursor-pointer group relative"
             >
@@ -4266,10 +4240,10 @@ const ForecastView: React.FC<{
                 ref={fileInputRef} 
                 onChange={handleFileChange} 
                 className="hidden" 
-                accept=".csv,.xlsx,.xls"
+                accept=".csv"
               />
               <UploadCloud size={32} className="text-indigo-300 group-hover:text-indigo-600 transition-colors mb-2"/>
-              <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest group-hover:text-indigo-600">Click or Drag Excel File Here</p>
+              <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest group-hover:text-indigo-600">Klik atau tarik file CSV ke sini</p>
             </div>
           </div>
         </div>
@@ -4557,8 +4531,7 @@ const PricingView: React.FC<{
 
     const resetToDefaults = () => {
         if (confirm('Reset all OTA calculator logic to defaults? This will erase your custom edits.')) {
-            localStorage.removeItem('ota_logics_v5');
-            window.location.reload();
+            resetStickyState('ota_logics_v5');
         }
     };
 
@@ -5835,11 +5808,11 @@ const ReviewsView: React.FC<{
     <div className="space-y-6 animate-fade-in">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <KPICard title="Reputation Score" value={reputationScore.toString()} subtext={reputationScore >= 4.5 ? "Excellent" : "Good"} trend="up" icon={Sparkles} colorClass="bg-yellow-500" />
-            <KPICard title="Response Rate" value="98%" subtext="12 min avg" trend="up" icon={MessageSquare} colorClass="bg-indigo-500" />
+            <KPICard title="Response Rate" value={reviews.length ? `${Math.round(reviews.filter(r => reviewResponses[r.id]).length / reviews.length * 100)}%` : '-'} subtext="Ulasan yang sudah ada draf balasan" trend="up" icon={MessageSquare} colorClass="bg-indigo-500" />
             <KPICard title="Guest Mood" value={`${guestMood}%`} subtext="Positive" trend="up" icon={ThumbsUp} colorClass="bg-emerald-500" />
         </div>
         <Card 
-            title="Live Guest Feed" 
+            title="Guest Feed (simulasi AI, bukan ulasan asli)" 
             action={
                 <button 
                     onClick={onSync} 
@@ -6525,17 +6498,21 @@ const AdminView: React.FC<{
     const handleAddProperty = () => {
       if (newProp.name && newProp.price) {
         const prop: MyProperty = {
-          id: `prop-${Date.now()}`,
+          id: newPropertyId(),
           name: newProp.name,
           price: Number(newProp.price),
           rating: Number(newProp.rating) || 0,
           totalRooms: Number(newProp.totalRooms) || 1,
           url: newProp.url || "",
+          targetOcc: newProp.targetOcc,
+          targetArr: newProp.targetArr,
           competitors: []
         };
         setMyProperties([...myProperties, prop]);
         setActivePropertyId(prop.id);
         setNewProp({ name: "", price: 0, rating: 0, totalRooms: 0, url: "" });
+      } else {
+        alert("Nama properti dan harga dasar wajib diisi.");
       }
     };
 
@@ -6545,7 +6522,7 @@ const AdminView: React.FC<{
 
     const handleDeleteProperty = (id: string) => {
       if (myProperties.length > 1) {
-        if (confirm("Hapus properti ini? Semua data kompetitor terkait akan hilang.")) {
+        if (confirm(isCloud ? "Hapus properti ini? Properti bisa dipulihkan lagi dari bagian bawah menu Settings." : "Hapus properti ini beserta semua datanya? Tidak bisa dibatalkan.")) {
           const filtered = myProperties.filter(p => p.id !== id);
           setMyProperties(filtered);
           if (activePropertyId === id) {
@@ -6563,7 +6540,7 @@ const AdminView: React.FC<{
         <div className="space-y-8 animate-fade-in">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
             <div className="space-y-6">
-              <Card title="Add New Property">
+              {canManageProperties() && <Card title="Add New Property">
                 <div className="space-y-4">
                   <input 
                     className="w-full border-2 border-slate-50 bg-slate-50 p-3 rounded-xl outline-none focus:border-indigo-500 font-bold text-sm" 
@@ -6624,7 +6601,7 @@ const AdminView: React.FC<{
                     Add Property
                   </button>
                 </div>
-              </Card>
+              </Card>}
 
               <Card title="Active Property Settings">
                 <div className="space-y-4">
@@ -6718,7 +6695,7 @@ const AdminView: React.FC<{
                         {activePropertyId !== p.id && (
                           <button onClick={() => setActivePropertyId(p.id)} className="text-[10px] font-black text-indigo-600 uppercase hover:underline">Switch</button>
                         )}
-                        <button onClick={()=>handleDeleteProperty(p.id)} className="text-red-400 hover:text-red-600 transition-colors"><Trash2 size={16}/></button>
+                        {canManageProperties() && <button aria-label={`Hapus ${p.name}`} onClick={()=>handleDeleteProperty(p.id)} className="text-red-400 hover:text-red-600 transition-colors"><Trash2 size={16}/></button>}
                       </div>
                     </div>
                   ))}
@@ -6751,6 +6728,7 @@ const AdminView: React.FC<{
               </Card>
             </div>
           </div>
+          <DataTools />
         </div>
     );
 };
